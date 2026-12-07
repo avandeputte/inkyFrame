@@ -74,8 +74,8 @@ for two seconds when the app asks. After that the app connects by itself.
 
 - The plus button picks photos. Each is cropped to the frame's shape; tap one to move and zoom it, and to see it as
   the six inks will make it.
-- A photo can be given a look: Pop dots or Red and blue are made in the app. Redraw as an illustration (comic, oil
-  painting, poster, pop art, neon and more, or your own words) asks Google Gemini with an API key of your own that
+- A photo can be given a look: Pop dots or Red and blue are made in the app. Redraw as an illustration (comic,
+  cartoon, poster, pop art, neon and more, or your own words) asks Google Gemini with an API key of your own that
   you paste in once, or Apple's Image Playground. The wording of every look can be changed in the app. Only then
   does a photo leave the phone, and only to the one you tap.
 - Up to five photos go over Bluetooth, a few seconds each. Six or more go over the frame's own Wi-Fi: iOS asks once
