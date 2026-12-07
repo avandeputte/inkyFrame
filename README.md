@@ -81,6 +81,10 @@ for two seconds when the app asks. After that the app connects by itself.
 - Up to five photos go over Bluetooth, a few seconds each. Six or more go over the frame's own Wi-Fi: iOS asks once
   whether the app may join the network `inkyFrame-xxxx`, and the phone returns to its usual network afterwards.
 - Settings: name, how often the photo changes, shuffle, quiet hours, how the frame hangs.
+- Backup, in the settings: Back up now copies the frame's photos and settings to the phone, where the Files app
+  shows them (On My iPhone, inkyFrame, Backups); only photos that are new since the last time are fetched. Restore
+  from a backup puts the photos a frame is missing back on it, on the same frame or another one. The photos are
+  kept the way the frame stores them, in its six inks, not as the originals.
 
 The frame has no clock of its own. It takes the time from the phone every time the app connects, and keeps it
 across a restart as well as a Pi without a clock chip can.
@@ -89,10 +93,11 @@ across a restart as well as a Pi without a clock chip can.
 
 - Bluetooth requests are encrypted and signed with a key the phone and the frame agree on while pairing (X25519,
   then AES-256-GCM). Pairing needs a finger on the frame's button.
-- Photo bytes over Bluetooth are not encrypted, only checked against a hash sent in an encrypted request.
+- Photo bytes sent to the frame over Bluetooth are not encrypted, only checked against a hash sent in an encrypted
+  request. Photos read back over Bluetooth for a backup are encrypted.
 - Photos stay on the phone and the frame. The one exception is a photo you choose to redraw as an illustration:
   that cropped photo goes to Google Gemini (under your own key and Google's terms for it) or to Apple's Image
   Playground, whichever you tap.
 - The frame's Wi-Fi network is open, to keep joining simple, and is only up for the minutes a batch takes. It routes
-  nowhere, and an upload needs a one-time token that only travels over the encrypted Bluetooth channel. Photos
-  sent over it are not encrypted on the air.
+  nowhere, and an upload or a download needs a one-time token that only travels over the encrypted Bluetooth
+  channel. Photos sent or fetched over it are not encrypted on the air.

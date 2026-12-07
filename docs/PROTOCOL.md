@@ -53,7 +53,8 @@ A message is at most 16,384 bytes once joined. The frame sizes its notifications
 
 ### Message
 
-A message body is UTF-8 JSON, optionally followed by one `0x00` byte and binary data (only `thumb` replies use that).
+A message body is UTF-8 JSON, optionally followed by one `0x00` byte and binary data (only `thumb` and `get`
+replies use that).
 
 Request: `{"i": 7, "c": "status", "a": {...}, "s": "<session>", "n": 3}`
 Reply: `{"i": 7, "ok": true, "r": {...}}` or `{"i": 7, "ok": false, "e": "not_found"}`
@@ -87,12 +88,13 @@ frame id as UTF-8, info `inkyFrame pair 1`, 32 bytes. A frame keeps up to 8 phon
 | `set` | any of the settings | the settings object |
 | `list` | `from` (index, default 0) | `photos`: up to 50 of `{id, t (added), s (bytes)}` in show order, `total`, `more` |
 | `thumb` | `id` | `{}` and the JPEG as binary |
+| `get` | `id`, `at` (offset into the photo file, default 0) | `size` of the whole file, and as binary the next piece from `at`, at most 12,000 bytes. `bad_request` when `at` is not inside the file |
 | `delete` | `ids` | `deleted` |
 | `show` | `id` | `showing` |
 | `next`, `prev` | | `showing` |
 | `put_begin` | `size`, `sha` (SHA-256 of the file, hex) | `have` (already stored, send nothing), `id` |
 | `put_end` | | `id`, `photos` |
-| `hotspot_on` | | `ssid`, `psk`, `url`, `token`, `idle` (seconds without an upload before it turns itself off). The network is up once `status` says `on` |
+| `hotspot_on` | | `ssid`, `psk`, `url`, `token`, `idle` (seconds without an upload or a download before it turns itself off). The network is up once `status` says `on` |
 | `hotspot_off` | | `{}` |
 | `unpair` | | `{}`, and this phone's key is forgotten |
 
@@ -110,17 +112,25 @@ right), `paused`.
 
 One upload at a time; a new `put_begin` drops an unfinished one.
 
+### Reading a photo back (for a backup)
+
+Ask `get` with `at` 0, then again with `at` the number of bytes received so far, until `size` bytes are there. The
+file's id (the start of its SHA-256) is the check that it arrived whole. A frame that does not know `get` answers
+`bad_request`.
+
 ## Hotspot, for many photos
 
 `hotspot_on` makes the frame start its own Wi-Fi network with a small HTTP server; nothing is routed anywhere. The
 network is open (`psk` is empty; a frame may name a WPA2 password there instead) with a fresh name suffix every
-time, and an upload needs the fresh `token`, which only travels over the encrypted Bluetooth channel. The app joins it, sends, and says `hotspot_off` over Bluetooth.
-The frame turns it off by itself after `idle` seconds without an upload.
+time, and an upload or a download needs the fresh `token`, which only travels over the encrypted Bluetooth channel.
+The app joins it, sends or fetches, and says `hotspot_off` over Bluetooth. The frame turns it off by itself after
+`idle` seconds without an upload or a download.
 
 | request | reply |
 |---|---|
 | `GET {url}/ping` | `200` |
 | `PUT {url}/photo`, header `X-Frame-Token`, body the `.ifp` file | `200` `{"id": "...", "have": false}`; `403` wrong token; `400` `{"e": "bad_photo"}`; `507` `{"e": "full"}` |
+| `GET {url}/photo/{id}`, header `X-Frame-Token` | `200` and the `.ifp` file; `403` wrong token; `404` `{"e": "not_found"}` |
 
 ## Buttons
 

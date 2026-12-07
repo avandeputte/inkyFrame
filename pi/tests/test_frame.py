@@ -229,6 +229,18 @@ def test_upload_list_thumb_delete(frame):
     reply, blob = phone.ask("thumb", blob=True, id=photo.photo_id(first))
     assert reply["ok"] and blob == photo.thumbnail(first)
     assert phone.ask("thumb", id="0" * 16)["e"] == "not_found"
+    # the whole file back, piece by piece, as a backup reads it
+    back = b""
+    while True:
+        reply, piece = phone.ask("get", blob=True, id=photo.photo_id(first), at=len(back))
+        assert reply["ok"] and reply["r"]["size"] == len(first) and 0 < len(piece) <= 12000
+        back += piece
+        if len(back) >= reply["r"]["size"]:
+            break
+    assert back == first
+    assert phone.ask("get", id=photo.photo_id(first), at=len(first))["e"] == "bad_request"
+    assert phone.ask("get", id=photo.photo_id(first), at=-1)["e"] == "bad_request"
+    assert phone.ask("get", id="0" * 16)["e"] == "not_found"
     assert phone.ask("show", id=photo.photo_id(second))["ok"]
     assert ("show", photo.photo_id(second)) in frame.rotator.calls
     assert phone.ask("delete", ids=[photo.photo_id(first), "nope"])["r"]["deleted"] == 1
@@ -435,6 +447,12 @@ def test_hotspot_http(tmp_path, unused_tcp_port=None):
                 assert (await answer.json())["have"] is True
             async with http.put(details["url"] + "/photo", data=b"junk", headers=headers) as answer:
                 assert answer.status == 400 and (await answer.json()) == {"e": "bad_photo"}
+            async with http.get(details["url"] + "/photo/" + photo.photo_id(data), headers=headers) as answer:
+                assert answer.status == 200 and await answer.read() == data
+            async with http.get(details["url"] + "/photo/" + photo.photo_id(data)) as answer:
+                assert answer.status == 403
+            async with http.get(details["url"] + "/photo/" + "0" * 16, headers=headers) as answer:
+                assert answer.status == 404
         assert store.ids() == [photo.photo_id(data)]
         assert phone.ask("hotspot_off")["ok"]
         await asyncio.sleep(0.1)

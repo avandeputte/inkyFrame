@@ -54,6 +54,18 @@ enum PhotoFile {
         return file.count <= fileMax ? file : nil
     }
 
+    /// The thumbnail inside a photo file, or nil when the file is not one.
+    static func thumbnail(of file: Data) -> Data? {
+        let bytes = Data(file)  // indexes from zero
+        guard bytes.count >= 16, bytes.prefix(4) == Data("IFP1".utf8) else { return nil }
+        func number(_ at: Int) -> Int {
+            Int(bytes[at]) | Int(bytes[at + 1]) << 8 | Int(bytes[at + 2]) << 16 | Int(bytes[at + 3]) << 24
+        }
+        let thumbnail = number(8), frame = number(12)
+        guard thumbnail <= thumbnailMax, 16 + thumbnail + frame == bytes.count else { return nil }
+        return bytes.subdata(in: 16..<(16 + thumbnail))
+    }
+
     /// A photo's id: the first 8 bytes of the SHA-256 of its file, in hex.
     static func id(of file: Data) -> String {
         String(sha256(file).prefix(16))

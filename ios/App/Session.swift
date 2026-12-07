@@ -63,6 +63,17 @@ struct Sending: Equatable {
     var total = 0
     var fraction = 0.0  // of the photo on its way
     var overWiFi = false
+    var fetching = false  // a backup: the photos come from the frame
+
+    var title: String {
+        if fetching {
+            if total == 0 { return "Looking at what the backup already has…" }
+            return overWiFi ? "Backing up \(total) photos over the frame's own Wi-Fi…"
+                            : "Backing up photo \(min(done + 1, total)) of \(total) over Bluetooth…"
+        }
+        return overWiFi ? "Sending \(total) photos over the frame's own Wi-Fi…"
+                        : "Sending photo \(min(done + 1, total)) of \(total) over Bluetooth…"
+    }
 }
 
 /// Everything the app knows about the frame it is talking to.
@@ -87,6 +98,8 @@ final class Session: ObservableObject {
     @Published private(set) var photos: [FramePhoto] = []
     @Published private(set) var sending: Sending?
     @Published var problem: String?
+    @Published var notice: String?
+    @Published private(set) var backup: Backup?
     @Published private(set) var thumbnailsChanged = 0
 
     init(saved: SavedFrame, link: FrameLink, library: Library) {
@@ -107,6 +120,7 @@ final class Session: ObservableObject {
             settings = FrameSettings(try await link.ask("settings").json)
             library.rename(saved.id, to: settings.name)
             try await reload()
+            backup = Backups.backup(of: saved.id)
             state = .ready
         } catch {
             state = .offline(error.localizedDescription)
@@ -232,11 +246,52 @@ final class Session: ObservableObject {
 
     /// Sends over the frame's own Wi-Fi. Returns the photos that still have to go.
     private func sendOverHotspot(_ items: [Prepared]) async -> [Prepared] {
-        var left = items
+        let rest = await overHotspot { http, base, token -> [Prepared] in
+            var left = items
+            for item in items {
+                var request = URLRequest(url: base.appendingPathComponent("photo"))
+                request.httpMethod = "PUT"
+                request.timeoutInterval = 30
+                request.setValue(token, forHTTPHeaderField: "X-Frame-Token")
+                guard let (_, answer) = try? await http.upload(for: request, from: item.file),
+                      (answer as? HTTPURLResponse)?.statusCode == 200 else {
+                    return left
+                }
+                left.removeAll { $0.id == item.id }
+                self.sending?.done += 1
+            }
+            return left
+        }
+        return rest ?? items
+    }
+
+    /// Fetches photo files over the frame's own Wi-Fi into a backup. Returns the ids that still have to come.
+    private func fetchOverHotspot(_ ids: [String], into folder: URL) async -> [String] {
+        let rest = await overHotspot { http, base, token -> [String] in
+            var left = ids
+            for id in ids {
+                var request = URLRequest(url: base.appendingPathComponent("photo").appendingPathComponent(id))
+                request.timeoutInterval = 30
+                request.setValue(token, forHTTPHeaderField: "X-Frame-Token")
+                guard let (file, answer) = try? await http.data(for: request),
+                      (answer as? HTTPURLResponse)?.statusCode == 200, PhotoFile.id(of: file) == id,
+                      (try? Backups.keep(file, as: id, in: folder)) != nil else {
+                    return left
+                }
+                left.removeAll { $0 == id }
+                self.sending?.done += 1
+            }
+            return left
+        }
+        return rest ?? ids
+    }
+
+    /// Has the frame bring up its own Wi-Fi, joins it and runs `work` there. Nil when the network could not be used.
+    private func overHotspot<T>(_ work: @MainActor (URLSession, URL, String) async -> T) async -> T? {
         guard let details = try? await link.ask("hotspot_on").json,
               let ssid = details["ssid"] as? String, let psk = details["psk"] as? String,
               let base = URL(string: details["url"] as? String ?? ""), let token = details["token"] as? String else {
-            return left
+            return nil
         }
         defer {
             NEHotspotConfigurationManager.shared.removeConfiguration(forSSID: ssid)
@@ -247,10 +302,10 @@ final class Session: ObservableObject {
         for _ in 0..<30 where !up {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             let hotspot = (try? await link.ask("status").json)?["hotspot"] as? String
-            if hotspot == "failed" || hotspot == "off" { return left }
+            if hotspot == "failed" || hotspot == "off" { return nil }
             up = hotspot == "on"
         }
-        guard up else { return left }
+        guard up else { return nil }
         // The phone has to see the new network in a scan before it can join, so the first try can come too early.
         var joined = false
         for attempt in 0..<4 where !joined {
@@ -264,11 +319,11 @@ final class Session: ObservableObject {
                 if error.domain == NEHotspotConfigurationErrorDomain {
                     if error.code == NEHotspotConfigurationError.alreadyAssociated.rawValue { joined = true }
                     // the person said no: do not ask again, Bluetooth will do
-                    if error.code == NEHotspotConfigurationError.userDenied.rawValue { return left }
+                    if error.code == NEHotspotConfigurationError.userDenied.rawValue { return nil }
                 }
             }
         }
-        guard joined else { return left }
+        guard joined else { return nil }
         let setup = URLSessionConfiguration.ephemeral
         setup.allowsCellularAccess = false
         setup.timeoutIntervalForRequest = 4
@@ -284,19 +339,90 @@ final class Session: ObservableObject {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
-        guard reachable else { return left }
-        for item in items {
-            var request = URLRequest(url: base.appendingPathComponent("photo"))
-            request.httpMethod = "PUT"
-            request.timeoutInterval = 30
-            request.setValue(token, forHTTPHeaderField: "X-Frame-Token")
-            guard let (_, answer) = try? await http.upload(for: request, from: item.file),
-                  (answer as? HTTPURLResponse)?.statusCode == 200 else {
-                return left
-            }
-            left.removeAll { $0.id == item.id }
-            sending?.done += 1
+        guard reachable else { return nil }
+        return await work(http, base, token)
+    }
+
+    // MARK: backup
+
+    /// How many photos of this frame's backup are no longer on the frame.
+    var goneFromFrame: Int {
+        guard let backup else { return 0 }
+        let here = Set(photos.map(\.id))
+        return backup.photos.filter { !here.contains($0) }.count
+    }
+
+    /// Copies the frame's photos and settings to this iPhone. Photos already in the backup are not fetched again.
+    /// `keeping` leaves the photos in the backup that are no longer on the frame.
+    func backUp(keeping: Bool) async {
+        guard state == .ready, sending == nil else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+        sending = Sending(fetching: true)
+        defer {
+            UIApplication.shared.isIdleTimerDisabled = false
+            sending = nil
         }
-        return left
+        do {
+            settings = FrameSettings(try await link.ask("settings").json)
+            try await reload()
+            let ids = photos.map(\.id)
+            let folder = try Backups.folder(for: saved.id, name: settings.name)
+            var missing = ids.filter { !Backups.has($0, in: folder) }
+            let fetched = missing.count
+            sending = Sending(done: 0, total: missing.count, fraction: 0, overWiFi: missing.count >= Self.hotspotFrom,
+                              fetching: true)
+            if missing.count >= Self.hotspotFrom {
+                // whatever the hotspot did not manage comes over Bluetooth after all
+                missing = await fetchOverHotspot(missing, into: folder)
+                sending?.overWiFi = false
+            }
+            for id in missing {
+                sending?.fraction = 0
+                let file = try await link.fetch(photo: id) { got, size in
+                    self.sending?.fraction = Double(got) / Double(max(size, 1))
+                }
+                guard PhotoFile.id(of: file) == id else { throw FrameError(code: "bad_photo") }
+                try Backups.keep(file, as: id, in: folder)
+                sending?.done += 1
+            }
+            var all = ids
+            if keeping, let before = backup {
+                all += before.photos.filter { !ids.contains($0) && Backups.has($0, in: folder) }
+            }
+            try Backups.finish(folder, frame: saved.id, name: settings.name, settings: settings.json, photos: all)
+            backup = Backups.backup(of: saved.id)
+            notice = "\(all.count) photos and the settings are in the backup on this iPhone, \(fetched) of them new."
+        } catch let error as FrameError where error.code == "bad_request" {
+            problem = "The frame's software is too old to be backed up. Update the frame, then try again."
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Puts the photos of a backup that the frame does not have on the frame, and the backup's settings if asked.
+    func restore(_ backup: Backup, settings too: Bool) async {
+        guard state == .ready, sending == nil else { return }
+        let here = Set(photos.map(\.id))
+        let missing = backup.photos.filter { !here.contains($0) }
+        var unreadable = 0
+        // a batch at a time, so that a large backup is never in memory whole
+        for start in stride(from: 0, to: missing.count, by: 60) {
+            var batch: [Prepared] = []
+            for id in missing[start..<min(start + 60, missing.count)] {
+                if let file = try? Data(contentsOf: Backups.file(id, in: backup.folder)), PhotoFile.id(of: file) == id,
+                   let thumbnail = PhotoFile.thumbnail(of: file) {
+                    batch.append(Prepared(id: id, file: file, thumbnail: thumbnail))
+                } else {
+                    unreadable += 1
+                }
+            }
+            await send(batch)
+            if problem != nil || state != .ready { return }
+        }
+        if too, let wanted = backup.settings {
+            apply(FrameSettings(wanted))
+        }
+        notice = "\(missing.count - unreadable) photos were put back on the frame."
+            + (unreadable > 0 ? " \(unreadable) in the backup could not be read." : "")
     }
 }

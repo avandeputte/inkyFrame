@@ -117,6 +117,13 @@ class Store:
         with open(self.path(ident), "rb") as handle:
             return handle.read()
 
+    def part(self, ident, start, length):
+        """(size of the photo file, up to `length` of its bytes from `start`)."""
+        with open(self.path(ident), "rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(start)
+            return size, handle.read(length)
+
     def add(self, data):
         """Check and keep a photo file. Returns (id, already had it)."""
         ident = photo.photo_id(data)

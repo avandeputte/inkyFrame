@@ -1,4 +1,4 @@
-"""The frame's own Wi-Fi network, on only while a phone sends a batch of photos, and the HTTP server on it."""
+"""The frame's own Wi-Fi network, on only while a phone sends or fetches photos, and the HTTP server on it."""
 
 import asyncio
 import logging
@@ -53,7 +53,8 @@ class Hotspot:
             if not self.fake_port:
                 await self._wifi_up()
             app = web.Application(client_max_size=photo.FILE_MAX + 4096)
-            app.add_routes([web.get("/ping", self._ping), web.put("/photo", self._photo)])
+            app.add_routes([web.get("/ping", self._ping), web.put("/photo", self._photo),
+                            web.get("/photo/{id}", self._fetch)])
             self._runner = web.AppRunner(app, access_log=None)
             await self._runner.setup()
             await web.TCPSite(self._runner, host, port).start()
@@ -113,6 +114,17 @@ class Hotspot:
             return web.json_response({"e": refused.code}, status=507 if refused.code == "full" else 400)
         self._touched = time.monotonic()
         return web.json_response({"id": kept["id"], "have": kept["have"]})
+
+
+    async def _fetch(self, request):
+        if not secrets.compare_digest(request.headers.get("X-Frame-Token", ""), self._details["token"]):
+            return web.json_response({"e": "unpaired"}, status=403)
+        self._touched = time.monotonic()
+        store = self.service.store
+        ident = request.match_info["id"]
+        if not store.has(ident):
+            return web.json_response({"e": "not_found"}, status=404)
+        return web.Response(body=store.read(ident), content_type="application/octet-stream")
 
 
 def _random(length):

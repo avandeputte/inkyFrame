@@ -25,6 +25,7 @@ FIRST, LAST, ENCRYPTED = 0x01, 0x02, 0x04
 MESSAGE_MAX = 16384
 PAIRING_SECONDS = 120
 LIST_PAGE = 50
+GET_PIECE = 12000  # of a photo file per `get`, which leaves room in a message for the rest
 
 
 class Refused(Exception):
@@ -218,6 +219,17 @@ class Service:
         if not self.store.has(args["id"]):
             raise Refused("not_found")
         return {}, photo.thumbnail(self.store.read(args["id"]))
+
+    def _do_get(self, args, kid):
+        ident, start = args["id"], args.get("at", 0)
+        if not isinstance(ident, str) or not isinstance(start, int) or isinstance(start, bool) or start < 0:
+            raise ValueError
+        if not self.store.has(ident):
+            raise Refused("not_found")
+        size, piece = self.store.part(ident, start, GET_PIECE)
+        if not piece:
+            raise ValueError
+        return {"size": size}, piece
 
     def _do_delete(self, args, kid):
         ids = args["ids"]

@@ -194,6 +194,22 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         return done["id"] as? String ?? ""
     }
 
+    /// Fetches a photo file from the frame over Bluetooth, piece by piece.
+    func fetch(photo id: String, progress: @escaping (Int, Int) -> Void) async throws -> Data {
+        var file = Data()
+        var size = 1
+        while file.count < size {
+            let answer = try await ask("get", ["id": id, "at": file.count])
+            size = answer.json["size"] as? Int ?? 0
+            guard !answer.blob.isEmpty, size <= PhotoFile.fileMax, file.count + answer.blob.count <= size else {
+                throw FrameError(code: "bad_photo")
+            }
+            file.append(answer.blob)
+            progress(file.count, size)
+        }
+        return file
+    }
+
     private func exchange(_ command: String, _ args: [String: Any], encrypted: Bool) async throws -> (json: [String: Any], blob: Data) {
         await lock()
         defer { unlock() }

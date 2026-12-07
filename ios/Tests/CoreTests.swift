@@ -72,6 +72,9 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(count, Panel.frameBytes)
         XCTAssertEqual(Array(inflated.prefix(count)), frame)
         XCTAssertEqual(PhotoFile.id(of: file).count, 16)
+        XCTAssertEqual(PhotoFile.thumbnail(of: file), thumbnail)
+        XCTAssertNil(PhotoFile.thumbnail(of: file.dropLast(1)))
+        XCTAssertNil(PhotoFile.thumbnail(of: Data("junk".utf8)))
         XCTAssertNil(PhotoFile.build(frame: frame, thumbnail: Data(count: PhotoFile.thumbnailMax + 1)))
     }
 

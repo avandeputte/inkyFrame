@@ -93,6 +93,11 @@ struct FrameView: View {
         } message: {
             Text(session.problem ?? "")
         }
+        .alert("Done", isPresented: Binding(get: { session.notice != nil }, set: { if !$0 { session.notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(session.notice ?? "")
+        }
         .task { await session.open() }
         .onDisappear { session.close() }
     }
@@ -234,10 +239,7 @@ private struct SendingBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(sending.overWiFi
-                 ? "Sending \(sending.total) photos over the frame's own Wi-Fi…"
-                 : "Sending photo \(min(sending.done + 1, sending.total)) of \(sending.total) over Bluetooth…")
-                .font(.footnote)
+            Text(sending.title).font(.footnote)
             ProgressView(value: min(1, (Double(sending.done) + (sending.overWiFi ? 0 : sending.fraction)) / Double(max(sending.total, 1))))
             Text("Keep the app open until it is done.").font(.caption).foregroundStyle(.secondary)
         }
