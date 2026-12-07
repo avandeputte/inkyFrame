@@ -42,7 +42,7 @@ struct FrameSettings: Equatable {
             quietFrom = from
             quietTo = to
         }
-        hang = Hang(rawValue: json["hang"] as? String ?? "") ?? .landscape
+        hang = Hang(json["hang"] as? String ?? "")
         paused = json["paused"] as? Bool ?? false
     }
 

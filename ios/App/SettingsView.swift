@@ -52,8 +52,7 @@ struct SettingsView: View {
                             Text(hang.title).tag(hang)
                         }
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                    .pickerStyle(.segmented)
                 } header: {
                     Text("How it hangs")
                 } footer: {

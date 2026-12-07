@@ -9,7 +9,7 @@ import time
 
 from . import photo
 
-HANGS = ("landscape", "landscape-flipped", "portrait-left", "portrait-right")
+HANGS = ("landscape", "portrait")
 DEFAULTS = {"name": "inkyFrame", "interval": 60, "order": "sequence", "quiet": None, "hang": "landscape",
             "paused": False}
 RESERVE = 32 * 1024 * 1024  # never fill the card to the brim

@@ -51,9 +51,9 @@ def notice(lines, hang="landscape"):
         width = draw.textlength(line, font=font)
         draw.text(((size[0] - width) / 2, y), line, fill=(0, 0, 0), font=font)
         y += 150 if index == 0 else 90
-    image = image.rotate(TURN[hang], expand=True)
+    image = image.rotate(TURN["portrait" if upright else "landscape"], expand=True)
     return photo.frame_from_inks(photo.inks_from_image(image, dither=False))
 
 
 # degrees, anticlockwise, to turn an upright picture so it lies the way the panel is addressed
-TURN = {"landscape": 0, "landscape-flipped": 180, "portrait-left": 270, "portrait-right": 90}
+TURN = {"landscape": 0, "portrait": 90}

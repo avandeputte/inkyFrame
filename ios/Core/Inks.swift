@@ -17,12 +17,15 @@ enum Panel {
 /// How the frame hangs. The frame only stores this; the app turns every photo before sending it.
 enum Hang: String, CaseIterable, Identifiable {
     case landscape
-    case landscapeFlipped = "landscape-flipped"
-    case portraitLeft = "portrait-left"
-    case portraitRight = "portrait-right"
+    case portrait
+
+    /// What a frame says; anything that is not a portrait is a landscape.
+    init(_ text: String) {
+        self = text.hasPrefix("portrait") ? .portrait : .landscape
+    }
 
     var id: String { rawValue }
-    var upright: Bool { self == .portraitLeft || self == .portraitRight }
+    var upright: Bool { self == .portrait }
     /// Size of a photo the way a person looks at it.
     var width: Int { upright ? Panel.height : Panel.width }
     var height: Int { upright ? Panel.width : Panel.height }
@@ -30,9 +33,7 @@ enum Hang: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .landscape: return "Landscape"
-        case .landscapeFlipped: return "Landscape, upside down"
-        case .portraitLeft: return "Portrait, turned to the left"
-        case .portraitRight: return "Portrait, turned to the right"
+        case .portrait: return "Portrait"
         }
     }
 }

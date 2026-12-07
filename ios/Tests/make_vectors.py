@@ -29,10 +29,10 @@ def pattern(width, height):
 
 
 def frame_sha(hang):
-    upright = hang.startswith("portrait")
+    upright = hang == "portrait"
     seen = pattern(1200, 1600) if upright else pattern(1600, 1200)
     # turn it the way the panel is addressed (see panel.TURN: quarter turns anticlockwise)
-    turns = {"landscape": 0, "landscape-flipped": 2, "portrait-left": 3, "portrait-right": 1}[hang]
+    turns = {"landscape": 0, "portrait": 1}[hang]
     return hashlib.sha256(photo.frame_from_inks(INKS[numpy.rot90(seen, turns)])).hexdigest()
 
 
@@ -74,7 +74,7 @@ frame_public = frame.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
 lines = ["// Written by make_vectors.py from the frame's Python code. Do not edit.", "", "enum Vectors {"]
 lines.append("    static let frameSHA: [String: String] = [")
-for hang in ("landscape", "landscape-flipped", "portrait-left", "portrait-right"):
+for hang in ("landscape", "portrait"):
     lines.append('        "%s": "%s",' % (hang, frame_sha(hang)))
 lines.append("    ]")
 for colour, name in ((0.5, "ditherHalf"), (1.0, "ditherPure")):

@@ -98,8 +98,8 @@ frame id as UTF-8, info `inkyFrame pair 1`, 32 bytes. A frame keeps up to 8 phon
 
 Settings: `name` (text), `interval` (minutes between photos, 5 to 10080), `order` (`sequence` or `shuffle`),
 `quiet` (`null`, or `{"from": 1320, "to": 420}` in minutes after midnight: no changes in between), `hang`
-(how the frame hangs, which only the app acts on: `landscape`, `landscape-flipped` upside down, `portrait-left` with
-the panel's own top edge on the left, `portrait-right` with it on the right), `paused`.
+(how the frame hangs, which only the app acts on: `landscape`, or `portrait` with the panel's own top edge on the
+right), `paused`.
 
 ### Sending a photo over Bluetooth
 

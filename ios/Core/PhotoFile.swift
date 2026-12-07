@@ -11,14 +11,13 @@ enum PhotoFile {
     static func frame(inks: [UInt8], hang: Hang) -> [UInt8] {
         let width = Panel.width, height = Panel.height
         precondition(inks.count == width * height)
-        let seenWidth = hang.width, seenHeight = hang.height
+        let seenWidth = hang.width
         // the ink at column x, row y of the picture as the panel is addressed lying landscape
         func ink(_ x: Int, _ y: Int) -> UInt8 {
             switch hang {
             case .landscape: return inks[y * seenWidth + x]
-            case .landscapeFlipped: return inks[(seenHeight - 1 - y) * seenWidth + (seenWidth - 1 - x)]
-            case .portraitLeft: return inks[(seenHeight - 1 - x) * seenWidth + y]
-            case .portraitRight: return inks[x * seenWidth + (seenWidth - 1 - y)]
+            // the panel's own top edge is on the right of a frame that hangs upright
+            case .portrait: return inks[x * seenWidth + (seenWidth - 1 - y)]
             }
         }
         var out = [UInt8](repeating: 0, count: Panel.frameBytes)

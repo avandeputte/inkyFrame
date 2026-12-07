@@ -272,10 +272,11 @@ def test_settings_and_time(frame):
     assert phone.ask("time", t=int(time.time()) + 500, tz=-480)["ok"]
     assert len(clock) == 1 and frame.store.state["tz"] == -480
     assert phone.ask("status")["r"]["clock"] is True
-    reply = phone.ask("set", interval=30, order="shuffle", quiet={"from": 1320, "to": 420}, hang="portrait-left",
+    reply = phone.ask("set", interval=30, order="shuffle", quiet={"from": 1320, "to": 420}, hang="portrait",
                       name="Hallway")
     assert reply["r"] == {"name": "Hallway", "interval": 30, "order": "shuffle",
-                          "quiet": {"from": 1320, "to": 420}, "hang": "portrait-left", "paused": False}
+                          "quiet": {"from": 1320, "to": 420}, "hang": "portrait", "paused": False}
+    assert phone.ask("set", hang="portrait-left")["e"] == "bad_request"
     assert phone.ask("set", interval=1)["e"] == "bad_request"
     assert phone.ask("set", colour="red")["e"] == "bad_request"
     assert phone.ask("settings")["r"]["interval"] == 30
@@ -391,10 +392,10 @@ def test_shuffle_shows_every_photo_once_a_round(tmp_path):
 
 
 def test_notice_is_a_valid_frame():
-    for hang in ("landscape", "landscape-flipped", "portrait-left", "portrait-right"):
+    for hang in ("landscape", "portrait"):
         raw = panels.notice(["No photos yet", "second line"], hang)
         assert len(raw) == photo.FRAME_BYTES
-    upright = photo.image_from_frame(panels.notice(["No photos yet"], "portrait-left"))
+    upright = photo.image_from_frame(panels.notice(["No photos yet"], "portrait"))
     assert upright.size == (1600, 1200)
 
 
