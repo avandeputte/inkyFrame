@@ -176,8 +176,24 @@ private struct PlaygroundButton: View {
             .imagePlaygroundSheet(isPresented: $showing, concepts: [.text(words)],
                                   sourceImage: source.flatMap { UIImage(data: $0) }.map { Image(uiImage: $0) },
                                   onCompletion: done, onCancellation: {})
+            .modifier(FrameShape(hang: hang))
         } else {
             Text("Image Playground is not available or not switched on for this iPhone.").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Asks Image Playground for a picture in the frame's shape where the system supports it (iOS 27).
+private struct FrameShape: ViewModifier {
+    let hang: Hang
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            var options = ImagePlaygroundOptions()
+            options.sizeSpecification = .closest(to: CGSize(width: hang.width, height: hang.height))
+            return AnyView(content.imagePlaygroundOptions(options))
+        } else {
+            return AnyView(content)
         }
     }
 }
