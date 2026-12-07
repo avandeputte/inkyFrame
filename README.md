@@ -70,7 +70,8 @@ open inkyFrame.xcodeproj
 ```
 
 Run it on an iPhone (the simulator has no Bluetooth). Tap Add a frame, pick the frame, hold button D on the frame
-for two seconds when the app asks. After that the app connects by itself.
+for two seconds when the app asks. The first time, the app then asks for the frame's name, how it hangs, how often
+the photo changes and its quiet hours. After that the app connects by itself.
 
 - The plus button picks photos. Each is cropped to the frame's shape; tap one to move and zoom it, and to see it as
   the six inks will make it.

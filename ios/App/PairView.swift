@@ -90,6 +90,7 @@ struct PairView: View {
                 let saved = SavedFrame(id: hello.frameID, name: hello.name, peripheral: frame.id,
                                        kid: keys.kid.map { String(format: "%02x", $0) }.joined())
                 library.save(saved, key: keys.key)
+                Setup.begin(saved.id)
                 link.disconnect()
                 dismiss()
                 paired(saved)

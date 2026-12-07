@@ -13,7 +13,7 @@ struct SettingsView: View {
     @State private var geminiKey = Secrets.read(Gemini.account) ?? ""
     @State private var enteredKey = ""
 
-    private static let intervals: [(Int, String)] = [
+    static let intervals: [(Int, String)] = [
         (5, "5 minutes"), (10, "10 minutes"), (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours"),
         (180, "3 hours"), (240, "4 hours"), (360, "6 hours"), (720, "12 hours"), (1440, "1 day"), (2880, "2 days"),
         (10080, "1 week"),
@@ -44,8 +44,8 @@ struct SettingsView: View {
                 Section {
                     Toggle("Quiet hours", isOn: $draft.quiet)
                     if draft.quiet {
-                        DatePicker("From", selection: time($draft.quietFrom), displayedComponents: .hourAndMinute)
-                        DatePicker("Until", selection: time($draft.quietTo), displayedComponents: .hourAndMinute)
+                        DatePicker("From", selection: clockTime($draft.quietFrom), displayedComponents: .hourAndMinute)
+                        DatePicker("Until", selection: clockTime($draft.quietTo), displayedComponents: .hourAndMinute)
                     }
                 } footer: {
                     Text("No photo changes by itself in quiet hours. The frame has no clock of its own: it takes the time from this phone whenever the app connects.")
@@ -155,16 +155,6 @@ struct SettingsView: View {
         if draft != session.settings { session.apply(draft) }
         dismiss()
         Task { await session.backUp(keeping: keeping) }
-    }
-
-    /// Minutes after midnight, as the Date a DatePicker wants.
-    private func time(_ minutes: Binding<Int>) -> Binding<Date> {
-        Binding {
-            Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date()
-        } set: { date in
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-            minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-        }
     }
 }
 

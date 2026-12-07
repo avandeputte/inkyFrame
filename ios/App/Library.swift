@@ -45,6 +45,7 @@ final class Library: ObservableObject {
     func remove(_ id: String) {
         frames.removeAll { $0.id == id }
         store()
+        Setup.finished(id)
         SecItemDelete(query(id) as CFDictionary)
     }
 

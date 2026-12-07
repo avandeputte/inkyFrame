@@ -9,6 +9,7 @@ struct FrameView: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var importing: [PhotosPickerItem]?
     @State private var showSettings = false
+    @State private var settingUp = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
 
@@ -87,6 +88,16 @@ struct FrameView: View {
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(session: session, forgotten: forgotten)
+        }
+        .sheet(isPresented: $settingUp) {
+            SetupView(session: session) {
+                Setup.finished(session.saved.id)
+                settingUp = false
+            }
+        }
+        // a frame that was just paired is set up before anything else
+        .onChange(of: session.state) { _, state in
+            if state == .ready, Setup.pending(session.saved.id) { settingUp = true }
         }
         .alert("That did not work", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) {
             Button("OK", role: .cancel) {}
