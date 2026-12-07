@@ -1,4 +1,3 @@
-import ImagePlayground
 import Security
 import SwiftUI
 
@@ -29,7 +28,7 @@ struct Look: Identifiable, Hashable {
         + " because the picture will be shown on a six-colour e-paper display. No added text and no border."
 }
 
-/// Redraws the photo of a draft, through Apple's Image Playground or through OpenAI with the person's own key.
+/// Redraws the photo of a draft as an illustration, through OpenAI with the person's own key.
 struct RestyleView: View {
     @Binding var draft: Draft
     let hang: Hang
@@ -63,24 +62,6 @@ struct RestyleView: View {
                         TextField("A watercolour with loose washes…", text: $ownWords, axis: .vertical)
                             .lineLimit(2...5)
                     }
-                }
-                Section {
-                    if #available(iOS 18.1, *) {
-                        PlaygroundButton(words: words, source: source, hang: hang) { url in
-                            if let data = try? Data(contentsOf: url), let picture = Imaging.load(data) {
-                                finish(picture)
-                            } else {
-                                problem = "The picture from Image Playground could not be read."
-                            }
-                        }
-                        .disabled(!ready || working || source == nil)
-                    } else {
-                        Text("Needs iOS 18.1 or later.").foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("Apple Image Playground")
-                } footer: {
-                    Text("Opens Apple's own sheet with your photo and this look; you pick the result there. Apple takes the photo as inspiration, so faces can change.")
                 }
                 Section {
                     if key.isEmpty {
@@ -181,32 +162,6 @@ struct RestyleView: View {
                 problem = error.localizedDescription
             }
             working = false
-        }
-    }
-}
-
-/// Apple's sheet, where it exists and is switched on.
-@available(iOS 18.1, *)
-private struct PlaygroundButton: View {
-    let words: String
-    let source: UIImage?
-    let hang: Hang
-    let done: (URL) -> Void
-
-    @Environment(\.supportsImagePlayground) private var supported
-    @State private var showing = false
-
-    var body: some View {
-        if supported {
-            Button {
-                showing = true
-            } label: {
-                Label("Redraw with Image Playground", systemImage: "apple.image.playground")
-            }
-            .imagePlaygroundSheet(isPresented: $showing, concepts: [.text(words)],
-                                  sourceImage: source.map { Image(uiImage: $0) }, onCompletion: done, onCancellation: {})
-        } else {
-            Text("Image Playground is not available or not switched on for this iPhone.").foregroundStyle(.secondary)
         }
     }
 }

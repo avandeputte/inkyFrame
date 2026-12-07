@@ -75,8 +75,8 @@ for two seconds when the app asks. After that the app connects by itself.
 - The plus button picks photos. Each is cropped to the frame's shape; tap one to move and zoom it, and to see it as
   the six inks will make it.
 - A photo can be given a look: Pop dots or Red and blue are made in the app. Redraw as an illustration (comic, oil
-  paint, vintage poster, pop art, neon, stencil, or your own words) asks Apple's Image Playground, or OpenAI with an
-  API key of your own that you paste in once. Only then does a photo leave the phone, and only to the one you pick.
+  paint, vintage poster, pop art, neon, stencil, or your own words) asks OpenAI with an API key of your own that you
+  paste in once. Only then does a photo leave the phone.
 - Up to five photos go over Bluetooth, a few seconds each. Six or more go over the frame's own Wi-Fi: iOS asks once
   whether the app may join the network `inkyFrame-xxxx`, and the phone returns to its usual network afterwards.
 - Settings: name, how often the photo changes, shuffle, quiet hours, how the frame hangs.
@@ -90,7 +90,7 @@ across a restart as well as a Pi without a clock chip can.
   then AES-256-GCM). Pairing needs a finger on the frame's button.
 - Photo bytes over Bluetooth are not encrypted, only checked against a hash sent in an encrypted request.
 - Photos stay on the phone and the frame. The one exception is a photo you choose to redraw as an illustration:
-  that cropped photo goes to Apple's Image Playground or to OpenAI, whichever you tap.
+  that cropped photo goes to OpenAI, under your own key.
 - The frame's Wi-Fi network is open, to keep joining simple, and is only up for the minutes a batch takes. It routes
   nowhere, and an upload needs a one-time token that only travels over the encrypted Bluetooth channel. Photos
   sent over it are not encrypted on the air.
