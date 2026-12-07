@@ -112,8 +112,9 @@ One upload at a time; a new `put_begin` drops an unfinished one.
 
 ## Hotspot, for many photos
 
-`hotspot_on` makes the frame start its own Wi-Fi network (WPA2, a fresh name suffix, password and token every time)
-with a small HTTP server; nothing is routed anywhere. The app joins it, sends, and says `hotspot_off` over Bluetooth.
+`hotspot_on` makes the frame start its own Wi-Fi network with a small HTTP server; nothing is routed anywhere. The
+network is open (`psk` is empty; a frame may name a WPA2 password there instead) with a fresh name suffix every
+time, and an upload needs the fresh `token`, which only travels over the encrypted Bluetooth channel. The app joins it, sends, and says `hotspot_off` over Bluetooth.
 The frame turns it off by itself after `idle` seconds without an upload.
 
 | request | reply |

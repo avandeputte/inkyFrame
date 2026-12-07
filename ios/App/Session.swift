@@ -255,7 +255,8 @@ final class Session: ObservableObject {
         var joined = false
         for attempt in 0..<4 where !joined {
             if attempt > 0 { try? await Task.sleep(nanoseconds: 4_000_000_000) }
-            let join = NEHotspotConfiguration(ssid: ssid, passphrase: psk, isWEP: false)
+            // the frame's network is open; a frame that names a password gets it
+            let join = psk.isEmpty ? NEHotspotConfiguration(ssid: ssid) : NEHotspotConfiguration(ssid: ssid, passphrase: psk, isWEP: false)
             do {
                 try await NEHotspotConfigurationManager.shared.apply(join)
                 joined = true

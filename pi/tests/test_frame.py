@@ -414,7 +414,7 @@ def test_hotspot_http(tmp_path, unused_tcp_port=None):
         hotspot.service = service
         phone = paired(service)
         details = phone.ask("hotspot_on")["r"]
-        assert details["ssid"].startswith("inkyFrame-") and len(details["psk"]) == 16
+        assert details["ssid"].startswith("inkyFrame-") and details["psk"] == "" and len(details["token"]) == 32
         assert phone.ask("status")["r"]["hotspot"] == "starting"
         for _ in range(100):
             await asyncio.sleep(0.02)

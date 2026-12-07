@@ -86,5 +86,6 @@ across a restart as well as a Pi without a clock chip can.
 - Bluetooth requests are encrypted and signed with a key the phone and the frame agree on while pairing (X25519,
   then AES-256-GCM). Pairing needs a finger on the frame's button.
 - Photo bytes over Bluetooth are not encrypted, only checked against a hash sent in an encrypted request.
-- The frame's Wi-Fi network has a fresh name, WPA2 password and upload token every time, shared over the encrypted
-  Bluetooth channel, and it routes nowhere.
+- The frame's Wi-Fi network is open, to keep joining simple, and is only up for the minutes a batch takes. It routes
+  nowhere, and an upload needs a one-time token that only travels over the encrypted Bluetooth channel. Photos
+  sent over it are not encrypted on the air.

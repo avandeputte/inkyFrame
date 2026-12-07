@@ -36,7 +36,8 @@ class Hotspot:
         if self.state in ("starting", "on"):
             return self._details
         host, port = ("127.0.0.1", self.fake_port) if self.fake_port else (ADDRESS, PORT)
-        self._details = {"ssid": "inkyFrame-" + _random(4), "psk": _random(16),
+        # an open network, to keep joining simple; "psk" stays in the reply, empty, and uploads need the token
+        self._details = {"ssid": "inkyFrame-" + _random(4), "psk": "",
                          "url": "http://%s:%d" % (host, port), "token": secrets.token_hex(16), "idle": IDLE_SECONDS}
         self.state = "starting"
         self._task = asyncio.get_running_loop().create_task(self._run(host, port))
@@ -95,12 +96,7 @@ class Hotspot:
         await _nmcli("connection", "add", "type", "wifi", "ifname", self.interface, "con-name", CONNECTION,
                      "autoconnect", "no", "ssid", details["ssid"], "--",
                      "wifi.mode", "ap", "wifi.band", "bg", "wifi.channel", "6",
-                     "ipv4.method", "shared", "ipv4.addresses", ADDRESS + "/24", "ipv6.method", "disabled",
-                     # plain WPA2 with AES and no protected management frames: what the Pi's radio does
-                     # reliably as an access point and every iPhone joins
-                     "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.proto", "rsn", "wifi-sec.pairwise", "ccmp",
-                     "wifi-sec.group", "ccmp", "wifi-sec.pmf", "disable",
-                     "wifi-sec.psk", details["psk"])
+                     "ipv4.method", "shared", "ipv4.addresses", ADDRESS + "/24", "ipv6.method", "disabled")
         await _nmcli("connection", "up", CONNECTION)
 
     async def _ping(self, request):
@@ -133,6 +129,5 @@ async def _run(*command, check=True):
     output, _ = await process.communicate()
     text = output.decode("utf-8", "replace").strip()
     if check and process.returncode != 0:
-        # the password is among the arguments: log the tool and its answer, not the command line
         raise RuntimeError("%s failed: %s" % (command[0], text))
     return text
