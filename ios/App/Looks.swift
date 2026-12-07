@@ -1,13 +1,10 @@
 import Foundation
 
 /// A way to redraw a photo as an illustration, and the words that ask for it.
-struct Look: Identifiable, Hashable {
+struct Look: Identifiable, Hashable, Codable {
     let id: String
-    let title: String
-    let words: String
-
-    /// The look a person describes themselves.
-    static let own = Look(id: "own", title: "In your own words", words: "")
+    var title: String
+    var words: String
 
     static let all: [Look] = [
         Look(id: "comic", title: "Comic",
@@ -53,19 +50,22 @@ struct Look: Identifiable, Hashable {
         + " Do not beautify, idealise or age anyone."
         + " Keep the framing and everything in the picture where it is. Do not add any text, signature or watermark."
 
-    static func with(id: String) -> Look {
-        id == own.id ? own : all.first { $0.id == id } ?? all[0]
+    /// The looks a person wrote themselves, kept on this iPhone.
+    static var mine: [Look] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: "looks.own") else { return [] }
+            return (try? JSONDecoder().decode([Look].self, from: data)) ?? []
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "looks.own") }
     }
 
-    /// The words for this look as the person last left them.
-    var wording: String {
-        get { UserDefaults.standard.string(forKey: "look." + id) ?? words }
-        nonmutating set {
-            if newValue == words {
-                UserDefaults.standard.removeObject(forKey: "look." + id)
-            } else {
-                UserDefaults.standard.set(newValue, forKey: "look." + id)
-            }
-        }
+    /// A look of a person's own that is not kept yet.
+    static func fresh() -> Look {
+        Look(id: "own-" + UUID().uuidString, title: "", words: "")
+    }
+
+    /// The look with this id, built in or among a person's own; the first built-in one when it is gone.
+    static func with(id: String, among mine: [Look]) -> Look {
+        all.first { $0.id == id } ?? mine.first { $0.id == id } ?? all[0]
     }
 }

@@ -10,39 +10,61 @@ struct RestyleView: View {
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("look") private var chosen = Look.all[0].id
-    @State private var wording = ""
+    @State private var mine = Look.mine
+    @State private var editing: Look?
     @State private var key = Secrets.read(Gemini.account) ?? ""
     @State private var entered = ""
     @State private var working = false
     @State private var problem: String?
     @State private var source: Data?
 
-    private var look: Look { Look.with(id: chosen) }
-    private var ready: Bool { !wording.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var words: String { Look.opening + wording.trimmingCharacters(in: .whitespacesAndNewlines) + Look.ending }
-    private var title: String { look == Look.own ? "your own look" : look.title }
+    private var look: Look { Look.with(id: chosen, among: mine) }
+    private var words: String { Look.opening + look.words.trimmingCharacters(in: .whitespacesAndNewlines) + Look.ending }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Look") {
                     Picker("Look", selection: $chosen) {
-                        ForEach(Look.all + [Look.own]) { look in
-                            Text(look.title).tag(look.id)
+                        Section("Built in") {
+                            ForEach(Look.all) { look in
+                                Text(look.title).tag(look.id)
+                            }
+                        }
+                        if !mine.isEmpty {
+                            Section("Your own") {
+                                ForEach(mine) { look in
+                                    Text(look.title).tag(look.id)
+                                }
+                            }
                         }
                     }
                     .pickerStyle(.navigationLink)
                 }
                 Section {
-                    TextField("A watercolour with loose washes…", text: $wording, axis: .vertical)
-                        .lineLimit(3...12)
-                    if look != Look.own && wording != look.words {
-                        Button("Back to the built-in wording") { wording = look.words }
+                    ForEach(mine) { look in
+                        Button {
+                            editing = look
+                        } label: {
+                            HStack {
+                                Text(look.title).foregroundStyle(Color.primary)
+                                Spacer()
+                                Image(systemName: "pencil").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .onDelete { places in
+                        for look in places.map({ mine[$0] }) { remove(look) }
+                    }
+                    Button {
+                        editing = Look.fresh()
+                    } label: {
+                        Label("New look", systemImage: "plus")
                     }
                 } header: {
-                    Text("Wording")
+                    Text("Your own looks")
                 } footer: {
-                    Text("Change the words to tune a look; they are kept for next time. Every request also asks to trace the photo and keep each face exactly as it is.")
+                    Text("Describe a style in your own words and give it a name. Your looks are kept on this iPhone.")
                 }
                 Section {
                     if key.isEmpty {
@@ -67,7 +89,7 @@ struct RestyleView: View {
                                 }
                             }
                         }
-                        .disabled(!ready || working || source == nil)
+                        .disabled(working || source == nil)
                         Button("Remove the key from this iPhone", role: .destructive) {
                             Secrets.write(Gemini.account, nil)
                             key = ""
@@ -77,26 +99,26 @@ struct RestyleView: View {
                 } header: {
                     Text("Google Gemini, with your own key")
                 } footer: {
-                    Text("Sends the cropped photo and the wording to Google, billed to your key. It can take a minute. The key stays in this iPhone's keychain. Get one at aistudio.google.com.")
+                    Text("Sends the cropped photo and the look to Google, billed to your key. It can take a minute. The key stays in this iPhone's keychain. Get one at aistudio.google.com.")
                 }
                 Section {
                     if #available(iOS 18.1, *) {
                         PlaygroundButton(words: words, source: source, hang: hang) { url in
                             if let data = try? Data(contentsOf: url), let picture = Imaging.load(data) {
-                                draft.redrawn(as: picture, look: title)
+                                draft.redrawn(as: picture, look: look.title)
                                 dismiss()
                             } else {
                                 problem = "The picture from Image Playground could not be read."
                             }
                         }
-                        .disabled(!ready || working || source == nil)
+                        .disabled(working || source == nil)
                     } else {
                         Text("Needs iOS 18.1 or later.").foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("Apple Image Playground")
                 } footer: {
-                    Text("Opens Apple's own sheet with your photo and the wording; you pick the result there. Apple takes the photo as inspiration, so faces can change.")
+                    Text("Opens Apple's own sheet with your photo and the look; you pick the result there. Apple takes the photo as inspiration, so faces can change.")
                 }
                 if let problem {
                     Section {
@@ -122,11 +144,12 @@ struct RestyleView: View {
             }
             .interactiveDismissDisabled(working)
         }
-        .onAppear { wording = look.wording }
-        .onChange(of: chosen) { _, _ in wording = look.wording }
-        .onChange(of: wording) { _, words in
-            let look = self.look
-            look.wording = words
+        .onAppear {
+            // a look that is gone, such as one that was deleted, gives way to the first one
+            if look.id != chosen { chosen = look.id }
+        }
+        .sheet(item: $editing) { look in
+            LookEditor(look: look, known: mine.contains { $0.id == look.id }, keep: keep) { remove(look) }
         }
         .task {
             // always start from the photo as taken, cropped the way it was
@@ -137,11 +160,27 @@ struct RestyleView: View {
         }
     }
 
+    private func keep(_ look: Look) {
+        if let place = mine.firstIndex(where: { $0.id == look.id }) {
+            mine[place] = look
+        } else {
+            mine.append(look)
+        }
+        Look.mine = mine
+        chosen = look.id
+    }
+
+    private func remove(_ look: Look) {
+        mine.removeAll { $0.id == look.id }
+        Look.mine = mine
+        if chosen == look.id { chosen = Look.all[0].id }
+    }
+
     private func ask() {
         guard let source else { return }
         working = true
         problem = nil
-        let words = self.words, key = self.key, upright = hang.upright, title = self.title
+        let words = self.words, key = self.key, upright = hang.upright, title = look.title
         Task {
             do {
                 let picture = try await Gemini.redraw(jpeg: source, words: words, upright: upright, key: key)
@@ -151,6 +190,59 @@ struct RestyleView: View {
                 problem = error.localizedDescription
             }
             working = false
+        }
+    }
+}
+
+/// The name and the description of a look of a person's own.
+private struct LookEditor: View {
+    @State var look: Look
+    let known: Bool
+    let keep: (Look) -> Void
+    let remove: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var name: String { look.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var said: String { look.words.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Name") {
+                    TextField("Watercolour", text: $look.title)
+                }
+                Section {
+                    TextField("A watercolour with loose washes and soft edges…", text: $look.words, axis: .vertical)
+                        .lineLimit(4...14)
+                } header: {
+                    Text("Describe the look")
+                } footer: {
+                    Text("Describe the style only. The app adds the request to keep faces and framing as they are in the photo.")
+                }
+                if known {
+                    Section {
+                        Button("Delete this look", role: .destructive) {
+                            remove()
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .navigationTitle(known ? "Your look" : "New look")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        keep(Look(id: look.id, title: name, words: said))
+                        dismiss()
+                    }
+                    .disabled(name.isEmpty || said.isEmpty)
+                }
+            }
         }
     }
 }
