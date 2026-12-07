@@ -19,7 +19,7 @@ struct RestyleView: View {
 
     private var look: Look { Look.with(id: chosen) }
     private var ready: Bool { !wording.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var words: String { wording.trimmingCharacters(in: .whitespacesAndNewlines) + Look.ending }
+    private var words: String { Look.opening + wording.trimmingCharacters(in: .whitespacesAndNewlines) + Look.ending }
     private var title: String { look == Look.own ? "your own look" : look.title }
 
     var body: some View {
@@ -42,7 +42,7 @@ struct RestyleView: View {
                 } header: {
                     Text("Wording")
                 } footer: {
-                    Text("Change the words to tune a look; they are kept for next time. Every request also asks to keep the people recognisable and the picture framed as it is.")
+                    Text("Change the words to tune a look; they are kept for next time. Every request also asks to trace the photo and keep each face exactly as it is.")
                 }
                 Section {
                     if key.isEmpty {
