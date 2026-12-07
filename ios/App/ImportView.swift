@@ -38,11 +38,24 @@ struct ImportView: View {
                     .padding(40)
                 } else {
                     ScrollView {
+                        Label(skipped > 0 ? "Tap a photo to crop or reframe it. \(skipped) could not be read."
+                                          : "Tap a photo to crop or reframe it.", systemImage: "crop")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding([.horizontal, .top])
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
                             ForEach(drafts) { draft in
                                 CropView(image: draft.image, crop: draft.crop)
                                     .aspectRatio(ratio, contentMode: .fit)
                                     .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    .overlay(alignment: .bottomTrailing) {
+                                        Image(systemName: draft.crop == Crop() ? "crop" : "checkmark")
+                                            .font(.footnote.weight(.semibold))
+                                            .padding(7)
+                                            .background(.thinMaterial, in: Circle())
+                                            .padding(6)
+                                    }
+                                    .contentShape(Rectangle())
                                     .onTapGesture { editing = draft.id }
                                     .contextMenu {
                                         Button(role: .destructive) {
@@ -54,9 +67,6 @@ struct ImportView: View {
                             }
                         }
                         .padding()
-                        Text(skipped > 0 ? "\(skipped) could not be read. Tap a photo to choose what part of it shows."
-                                         : "Tap a photo to choose what part of it shows.")
-                            .font(.footnote).foregroundStyle(.secondary).padding(.bottom)
                     }
                 }
             }
@@ -88,6 +98,8 @@ struct ImportView: View {
                 }
             }
             loaded = true
+            // a single photo goes straight to the crop screen
+            if drafts.count == 1 { editing = drafts[0].id }
         }
     }
 
