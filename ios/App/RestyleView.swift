@@ -1,7 +1,9 @@
+import ImagePlayground
 import Security
 import SwiftUI
 
-/// Redraws the photo of a draft as an illustration, through Google Gemini with the person's own key.
+/// Redraws the photo of a draft as an illustration, through Google Gemini with the person's own key or through
+/// Apple's Image Playground.
 struct RestyleView: View {
     @Binding var draft: Draft
     let hang: Hang
@@ -17,6 +19,8 @@ struct RestyleView: View {
 
     private var look: Look { Look.with(id: chosen) }
     private var ready: Bool { !wording.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var words: String { wording.trimmingCharacters(in: .whitespacesAndNewlines) + Look.ending }
+    private var title: String { look == Look.own ? "your own look" : look.title }
 
     var body: some View {
         NavigationStack {
@@ -75,6 +79,25 @@ struct RestyleView: View {
                 } footer: {
                     Text("Sends the cropped photo and the wording to Google, billed to your key. It can take a minute. The key stays in this iPhone's keychain. Get one at aistudio.google.com.")
                 }
+                Section {
+                    if #available(iOS 18.1, *) {
+                        PlaygroundButton(words: words, source: source, hang: hang) { url in
+                            if let data = try? Data(contentsOf: url), let picture = Imaging.load(data) {
+                                draft.redrawn(as: picture, look: title)
+                                dismiss()
+                            } else {
+                                problem = "The picture from Image Playground could not be read."
+                            }
+                        }
+                        .disabled(!ready || working || source == nil)
+                    } else {
+                        Text("Needs iOS 18.1 or later.").foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Apple Image Playground")
+                } footer: {
+                    Text("Opens Apple's own sheet with your photo and the wording; you pick the result there. Apple takes the photo as inspiration, so faces can change.")
+                }
                 if let problem {
                     Section {
                         Text(problem).foregroundStyle(.red)
@@ -118,8 +141,7 @@ struct RestyleView: View {
         guard let source else { return }
         working = true
         problem = nil
-        let words = wording.trimmingCharacters(in: .whitespacesAndNewlines) + Look.ending
-        let key = self.key, upright = hang.upright, title = look == Look.own ? "your own look" : look.title
+        let words = self.words, key = self.key, upright = hang.upright, title = self.title
         Task {
             do {
                 let picture = try await Gemini.redraw(jpeg: source, words: words, upright: upright, key: key)
@@ -129,6 +151,33 @@ struct RestyleView: View {
                 problem = error.localizedDescription
             }
             working = false
+        }
+    }
+}
+
+/// Apple's sheet, where it exists and is switched on.
+@available(iOS 18.1, *)
+private struct PlaygroundButton: View {
+    let words: String
+    let source: Data?
+    let hang: Hang
+    let done: (URL) -> Void
+
+    @Environment(\.supportsImagePlayground) private var supported
+    @State private var showing = false
+
+    var body: some View {
+        if supported {
+            Button {
+                showing = true
+            } label: {
+                Label("Redraw with Image Playground", systemImage: "apple.image.playground")
+            }
+            .imagePlaygroundSheet(isPresented: $showing, concepts: [.text(words)],
+                                  sourceImage: source.flatMap { UIImage(data: $0) }.map { Image(uiImage: $0) },
+                                  onCompletion: done, onCancellation: {})
+        } else {
+            Text("Image Playground is not available or not switched on for this iPhone.").foregroundStyle(.secondary)
         }
     }
 }
