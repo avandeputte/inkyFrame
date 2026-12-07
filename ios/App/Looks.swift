@@ -21,7 +21,7 @@ struct Look: Identifiable, Hashable {
         Look(id: "vivid", title: "Vivid pop",
              words: "Redraw this photo as a vivid pop illustration. Bold shapes with painterly edges and hardly any outlines, skin and hair shaded in planes of hot pink, orange and yellow, surroundings in electric cyan, magenta and deep blue, strong contrast, like a contemporary editorial poster."),
         Look(id: "popart", title: "Pop art",
-             words: "Redraw this photo as flat pop art. Large simple areas of pure saturated colour with hard edges, thin black outlines, skin in warm pink and orange with only the highlights in yellow, bright red lips, and the background simplified into plain bold blocks of violet and electric blue. Graphic and punchy, like a screen print."),
+             words: "Redraw this photo as flat pop art, like a bold screen print. Faces and hair are built from a few large flat shapes with hard edges and no drawn strands of hair: skin in warm peach and orange with shadow shapes in hot pink and magenta, blonde hair in bright yellow with orange shadows, dark hair in flat black with a few violet highlights, lips in clear bright red, teeth white. Hardly any outlines on the faces, only thin black lines for the eyes, the eyebrows and the edge of the smile. The background is simplified into plain blocks of violet, electric blue and magenta."),
         Look(id: "flat", title: "Flat poster",
              words: "Redraw this photo as a flat vector illustration with no outlines. Shapes are defined only by flat blocks of colour with crisp edges, three or four tones per area. Faces keep their real features and likeness, with natural warm skin tones, dark crisp eyes and eyebrows, lips in a clear red or rose, and bright smiles. Clothing, objects and background are simplified, and small print and patterns are left out. Warm, slightly muted colours: golden hair, peach skin, cream, orange, deep red, slate blue and charcoal."),
         Look(id: "vintage", title: "Vintage poster",
@@ -44,8 +44,9 @@ struct Look: Identifiable, Hashable {
     static let ending = " Likeness matters most. Each face keeps exactly the shape it has in the photo: soft, rounded jaws, chins and"
         + " cheeks stay soft and rounded, never squarer, sharper, longer or slimmer; eyes narrowed by a smile stay narrowed;"
         + " the nose, eyebrows and hairline are unchanged; the smile is the same and shows the teeth as they are in the photo,"
-        + " separated by fine lines, neither a blank white band nor a heavy outline around each tooth; stubble and skin marks"
-        + " stay. Do not beautify, idealise or age anyone."
+        + " separated by fine lines, neither a blank white band nor a heavy outline around each tooth. Add no facial hair:"
+        + " a clean-shaven face stays clean-shaven, and faint stubble is at most a light shadow, never a moustache or a beard."
+        + " Do not beautify, idealise or age anyone."
         + " Keep the framing and everything in the picture where it is. Do not add any text, signature or watermark."
 
     static func with(id: String) -> Look {
