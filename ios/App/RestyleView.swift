@@ -2,8 +2,8 @@ import ImagePlayground
 import Security
 import SwiftUI
 
-/// Redraws the photo of a draft as an illustration, through Google Gemini with the person's own key or through
-/// Apple's Image Playground.
+/// Redraws the photo of a draft as an illustration, through Google Gemini where the person gave a key of their own
+/// in the settings, or through Apple's Image Playground.
 struct RestyleView: View {
     @Binding var draft: Draft
     let hang: Hang
@@ -12,8 +12,8 @@ struct RestyleView: View {
     @AppStorage("look") private var chosen = Look.all[0].id
     @State private var mine = Look.mine
     @State private var editing: Look?
-    @State private var key = Secrets.read(Gemini.account) ?? ""
-    @State private var entered = ""
+    /// The person's Gemini key, which they give in the settings; without one Gemini is not offered here.
+    private let key = Secrets.read(Gemini.account) ?? ""
     @State private var working = false
     @State private var problem: String?
     @State private var source: Data?
@@ -66,18 +66,8 @@ struct RestyleView: View {
                 } footer: {
                     Text("Describe a style in your own words and give it a name. Your looks are kept on this iPhone.")
                 }
-                Section {
-                    if key.isEmpty {
-                        SecureField("Gemini API key", text: $entered)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("Save key") {
-                            key = entered.trimmingCharacters(in: .whitespacesAndNewlines)
-                            Secrets.write(Gemini.account, key)
-                            entered = ""
-                        }
-                        .disabled(entered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    } else {
+                if !key.isEmpty {
+                    Section {
                         Button {
                             ask()
                         } label: {
@@ -90,16 +80,11 @@ struct RestyleView: View {
                             }
                         }
                         .disabled(working || source == nil)
-                        Button("Remove the key from this iPhone", role: .destructive) {
-                            Secrets.write(Gemini.account, nil)
-                            key = ""
-                        }
-                        .disabled(working)
+                    } header: {
+                        Text("Google Gemini, with your own key")
+                    } footer: {
+                        Text("Sends the cropped photo and the look to Google, billed to your key. It can take a minute.")
                     }
-                } header: {
-                    Text("Google Gemini, with your own key")
-                } footer: {
-                    Text("Sends the cropped photo and the look to Google, billed to your key. It can take a minute. The key stays in this iPhone's keychain. Get one at aistudio.google.com.")
                 }
                 Section {
                     if #available(iOS 18.1, *) {

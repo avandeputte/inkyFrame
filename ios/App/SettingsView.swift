@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The frame's settings. They are stored on the frame; nothing is sent until Done.
+/// The frame's settings, which are stored on the frame (nothing is sent until Done), the backup, and the Gemini
+/// key, which stays on this iPhone.
 struct SettingsView: View {
     @ObservedObject var session: Session
     let forgotten: () -> Void
@@ -9,6 +10,8 @@ struct SettingsView: View {
     @State private var draft = FrameSettings()
     @State private var confirmForget = false
     @State private var confirmBackup = false
+    @State private var geminiKey = Secrets.read(Gemini.account) ?? ""
+    @State private var enteredKey = ""
 
     private static let intervals: [(Int, String)] = [
         (5, "5 minutes"), (10, "10 minutes"), (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours"),
@@ -58,6 +61,29 @@ struct SettingsView: View {
                     Text("How it hangs")
                 } footer: {
                     Text("Photos are cropped and turned for this before they are sent. Photos already on the frame stay as they were sent.")
+                }
+                Section {
+                    if geminiKey.isEmpty {
+                        SecureField("Gemini API key", text: $enteredKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Save key") {
+                            geminiKey = enteredKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Secrets.write(Gemini.account, geminiKey)
+                            enteredKey = ""
+                        }
+                        .disabled(enteredKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    } else {
+                        LabeledContent("Gemini API key", value: "Saved")
+                        Button("Remove the key from this iPhone", role: .destructive) {
+                            Secrets.write(Gemini.account, nil)
+                            geminiKey = ""
+                        }
+                    }
+                } header: {
+                    Text("Redraw with Google Gemini")
+                } footer: {
+                    Text("With a key of your own, a photo can be redrawn as an illustration by Google Gemini, billed to your key. The key stays in this iPhone's keychain, not on the frame, and is saved as soon as you tap Save key. Get one at aistudio.google.com.")
                 }
                 Section {
                     if let backup = session.backup {
