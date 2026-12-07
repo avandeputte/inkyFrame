@@ -221,7 +221,8 @@ enum Gemini {
                 ["type": "text", "text": words],
                 ["type": "image", "mime_type": "image/jpeg", "data": jpeg.base64EncodedString()],
             ],
-            "response_format": ["type": "image", "aspect_ratio": upright ? "3:4" : "4:3", "image_size": "2K"],
+            // 1K is about 900 by 1200: after six inks it shows the same on the frame as 2K, for less
+            "response_format": ["type": "image", "aspect_ratio": upright ? "3:4" : "4:3", "image_size": "1K"],
             // not kept at Google for later retrieval
             "store": false,
         ]
