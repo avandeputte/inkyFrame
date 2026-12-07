@@ -251,15 +251,23 @@ final class Session: ObservableObject {
             up = hotspot == "on"
         }
         guard up else { return left }
-        let join = NEHotspotConfiguration(ssid: ssid, passphrase: psk, isWEP: false)
-        join.joinOnce = true
-        do {
-            try await NEHotspotConfigurationManager.shared.apply(join)
-        } catch let error as NSError {
-            if !(error.domain == NEHotspotConfigurationErrorDomain && error.code == NEHotspotConfigurationError.alreadyAssociated.rawValue) {
-                return left
+        // The phone has to see the new network in a scan before it can join, so the first try can come too early.
+        var joined = false
+        for attempt in 0..<4 where !joined {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 4_000_000_000) }
+            let join = NEHotspotConfiguration(ssid: ssid, passphrase: psk, isWEP: false)
+            do {
+                try await NEHotspotConfigurationManager.shared.apply(join)
+                joined = true
+            } catch let error as NSError {
+                if error.domain == NEHotspotConfigurationErrorDomain {
+                    if error.code == NEHotspotConfigurationError.alreadyAssociated.rawValue { joined = true }
+                    // the person said no: do not ask again, Bluetooth will do
+                    if error.code == NEHotspotConfigurationError.userDenied.rawValue { return left }
+                }
             }
         }
+        guard joined else { return left }
         let setup = URLSessionConfiguration.ephemeral
         setup.allowsCellularAccess = false
         setup.timeoutIntervalForRequest = 4

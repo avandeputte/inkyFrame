@@ -56,6 +56,8 @@ class Hotspot:
             self._runner = web.AppRunner(app, access_log=None)
             await self._runner.setup()
             await web.TCPSite(self._runner, host, port).start()
+            if not self.fake_port:
+                await asyncio.sleep(2)  # the radio beacons a moment after the connection reports up
             self.state = "on"
             log.info("hotspot %s is up", self._details["ssid"])
             while time.monotonic() - self._touched < IDLE_SECONDS:
@@ -94,7 +96,10 @@ class Hotspot:
                      "autoconnect", "no", "ssid", details["ssid"], "--",
                      "wifi.mode", "ap", "wifi.band", "bg", "wifi.channel", "6",
                      "ipv4.method", "shared", "ipv4.addresses", ADDRESS + "/24", "ipv6.method", "disabled",
+                     # plain WPA2 with AES and no protected management frames: what the Pi's radio does
+                     # reliably as an access point and every iPhone joins
                      "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.proto", "rsn", "wifi-sec.pairwise", "ccmp",
+                     "wifi-sec.group", "ccmp", "wifi-sec.pmf", "disable",
                      "wifi-sec.psk", details["psk"])
         await _nmcli("connection", "up", CONNECTION)
 
