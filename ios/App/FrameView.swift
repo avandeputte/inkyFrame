@@ -213,15 +213,19 @@ struct Thumbnail: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(.quaternary)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+        // The picture is an overlay so that it can never make the cell larger than the cell was given: a photo
+        // sent as a landscape, seen in a portrait cell, would otherwise widen the whole screen.
+        Rectangle()
+            .fill(.quaternary)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                }
             }
-        }
-        .task(id: id) {
-            image = await session.thumbnail(id)
-        }
+            .clipped()
+            .task(id: id) {
+                image = await session.thumbnail(id)
+            }
     }
 }
 
@@ -237,6 +241,7 @@ private struct SendingBar: View {
             ProgressView(value: min(1, (Double(sending.done) + (sending.overWiFi ? 0 : sending.fraction)) / Double(max(sending.total, 1))))
             Text("Keep the app open until it is done.").font(.caption).foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .background(.bar)
     }

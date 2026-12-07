@@ -152,7 +152,7 @@ struct CropEditor: View {
                 let size = fit(in: geometry.size)
                 ZStack {
                     if asOnFrame, let preview {
-                        Image(uiImage: preview).resizable().interpolation(.none)
+                        Image(uiImage: preview).resizable().interpolation(.none).scaledToFit()
                     } else {
                         CropView(image: draft.image, crop: draft.crop)
                     }
