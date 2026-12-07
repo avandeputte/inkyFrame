@@ -1,85 +1,62 @@
 import Security
 import SwiftUI
 
-/// A way to redraw a photo as an illustration, and the words that ask for it.
-struct Look: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let words: String
-
-    static let all: [Look] = [
-        Look(id: "comic", title: "Comic",
-             words: "Redraw this photo as a comic book illustration with clean black ink outlines, flat bright colours and simple shading."),
-        Look(id: "oil", title: "Oil paint",
-             words: "Redraw this photo as an oil painting with thick, visible brush strokes and rich colours."),
-        Look(id: "poster", title: "Vintage poster",
-             words: "Redraw this photo as a vintage travel poster with large flat shapes, a few strong colours and soft grain."),
-        Look(id: "popart", title: "Pop art",
-             words: "Redraw this photo as a pop art screen print with bold outlines, halftone dots and saturated flat colours."),
-        Look(id: "neon", title: "Neon",
-             words: "Redraw this photo as glowing neon line art on a black background."),
-        Look(id: "stencil", title: "Stencil",
-             words: "Redraw this photo as a two-tone stencil print in black on white, like spray paint through a cut stencil."),
-    ]
-
-    /// What every look ends with: stay true to the photo, and suit a panel of six inks.
-    static let ending = " Keep the people, their faces, expressions and poses, and the composition of the photo."
-        + " Use bold shapes and strong contrast, with colours close to black, white, red, yellow, blue and green,"
-        + " because the picture will be shown on a six-colour e-paper display. No added text and no border."
-}
-
-/// Redraws the photo of a draft as an illustration, through OpenAI with the person's own key.
+/// Redraws the photo of a draft as an illustration, through Google Gemini with the person's own key.
 struct RestyleView: View {
     @Binding var draft: Draft
     let hang: Hang
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("look") private var chosen = Look.all[0].id
-    @AppStorage("ownWords") private var ownWords = ""
-    @State private var key = Secrets.read(OpenAI.account) ?? ""
+    @State private var wording = ""
+    @State private var key = Secrets.read(Gemini.account) ?? ""
     @State private var entered = ""
     @State private var working = false
     @State private var problem: String?
-    @State private var source: UIImage?
+    @State private var source: Data?
 
-    /// The chosen look; none when the person describes it in their own words.
-    private var look: Look? { chosen == "own" ? nil : Look.all.first { $0.id == chosen } ?? Look.all[0] }
-    private var title: String { look?.title ?? "Your own" }
-    private var words: String {
-        (look?.words ?? ownWords.trimmingCharacters(in: .whitespacesAndNewlines)) + Look.ending
-    }
-    private var ready: Bool { look != nil || !ownWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var look: Look { Look.with(id: chosen) }
+    private var ready: Bool { !wording.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Look") {
-                    ForEach(Look.all) { look in
-                        row(look.title, id: look.id)
+                    Picker("Look", selection: $chosen) {
+                        ForEach(Look.all + [Look.own]) { look in
+                            Text(look.title).tag(look.id)
+                        }
                     }
-                    row("In your own words", id: "own")
-                    if chosen == "own" {
-                        TextField("A watercolour with loose washes…", text: $ownWords, axis: .vertical)
-                            .lineLimit(2...5)
+                    .pickerStyle(.navigationLink)
+                }
+                Section {
+                    TextField("A watercolour with loose washes…", text: $wording, axis: .vertical)
+                        .lineLimit(3...12)
+                    if look != Look.own && wording != look.words {
+                        Button("Back to the built-in wording") { wording = look.words }
                     }
+                } header: {
+                    Text("Wording")
+                } footer: {
+                    Text("Change the words to tune a look; they are kept for next time. Every request also asks to keep the people recognisable and the picture framed as it is.")
                 }
                 Section {
                     if key.isEmpty {
-                        SecureField("OpenAI API key", text: $entered)
+                        SecureField("Gemini API key", text: $entered)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         Button("Save key") {
                             key = entered.trimmingCharacters(in: .whitespacesAndNewlines)
-                            Secrets.write(OpenAI.account, key)
+                            Secrets.write(Gemini.account, key)
                             entered = ""
                         }
                         .disabled(entered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } else {
                         Button {
-                            askOpenAI()
+                            ask()
                         } label: {
                             HStack {
-                                Label("Redraw with OpenAI", systemImage: "paintbrush.pointed")
+                                Label(working ? "Redrawing…" : "Redraw", systemImage: "paintbrush.pointed")
                                 if working {
                                     Spacer()
                                     ProgressView()
@@ -88,15 +65,15 @@ struct RestyleView: View {
                         }
                         .disabled(!ready || working || source == nil)
                         Button("Remove the key from this iPhone", role: .destructive) {
-                            Secrets.write(OpenAI.account, nil)
+                            Secrets.write(Gemini.account, nil)
                             key = ""
                         }
                         .disabled(working)
                     }
                 } header: {
-                    Text("OpenAI, with your own key")
+                    Text("Google Gemini, with your own key")
                 } footer: {
-                    Text("Sends the cropped photo and the look to OpenAI, billed to your key. It can take a minute or two. The key stays in this iPhone's keychain.")
+                    Text("Sends the cropped photo and the wording to Google, billed to your key. It can take a minute. The key stays in this iPhone's keychain. Get one at aistudio.google.com.")
                 }
                 if let problem {
                     Section {
@@ -122,42 +99,32 @@ struct RestyleView: View {
             }
             .interactiveDismissDisabled(working)
         }
+        .onAppear { wording = look.wording }
+        .onChange(of: chosen) { _, _ in wording = look.wording }
+        .onChange(of: wording) { _, words in
+            let look = self.look
+            look.wording = words
+        }
         .task {
             // always start from the photo as taken, cropped the way it was
             let image = draft.original?.image ?? draft.image, crop = draft.original?.crop ?? draft.crop, hang = self.hang
             source = await Task.detached(priority: .userInitiated) {
-                Imaging.jpeg(image, crop: crop, hang: hang).flatMap { UIImage(data: $0) }
+                Imaging.jpeg(image, crop: crop, hang: hang)
             }.value
         }
     }
 
-    private func row(_ title: String, id: String) -> some View {
-        Button {
-            chosen = id
-        } label: {
-            HStack {
-                Text(title).foregroundStyle(.primary)
-                Spacer()
-                if id == "own" ? look == nil : look?.id == id {
-                    Image(systemName: "checkmark")
-                }
-            }
-        }
-    }
-
-    private func finish(_ picture: CGImage) {
-        draft.redrawn(as: picture, look: title)
-        dismiss()
-    }
-
-    private func askOpenAI() {
-        guard let jpeg = source?.jpegData(compressionQuality: 0.9) else { return }
+    private func ask() {
+        guard let source else { return }
         working = true
         problem = nil
-        let words = self.words, key = self.key, hang = self.hang
+        let words = wording.trimmingCharacters(in: .whitespacesAndNewlines) + Look.ending
+        let key = self.key, upright = hang.upright, title = look == Look.own ? "your own look" : look.title
         Task {
             do {
-                finish(try await OpenAI.redraw(jpeg: jpeg, words: words, width: hang.width, height: hang.height, key: key))
+                let picture = try await Gemini.redraw(jpeg: source, words: words, upright: upright, key: key)
+                draft.redrawn(as: picture, look: title)
+                dismiss()
             } catch {
                 problem = error.localizedDescription
             }
@@ -166,45 +133,68 @@ struct RestyleView: View {
     }
 }
 
-/// OpenAI's image editing, asked directly with the person's own key.
-enum OpenAI {
-    static let account = "openai"
-    static let model = "gpt-image-2.6-sunburst"
+/// Google's image model, asked directly with the person's own key.
+enum Gemini {
+    static let account = "gemini"
+    static let model = "gemini-nano-banana-2.1"
 
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
 
-    /// The photo redrawn as `words` say, at the frame's size.
-    static func redraw(jpeg: Data, words: String, width: Int, height: Int, key: String) async throws -> CGImage {
-        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/images/edits")!)
+    /// The photo redrawn as `words` say, in the frame's shape.
+    static func redraw(jpeg: Data, words: String, upright: Bool, key: String) async throws -> CGImage {
+        var request = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/interactions")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 300
-        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: Any] = [
             "model": model,
-            "images": [["image_url": "data:image/jpeg;base64," + jpeg.base64EncodedString()]],
-            "prompt": words,
-            "size": "\(width)x\(height)",
-            "quality": "medium",
-            "output_format": "jpeg",
-            "n": 1,
+            "input": [
+                ["type": "text", "text": words],
+                ["type": "image", "mime_type": "image/jpeg", "data": jpeg.base64EncodedString()],
+            ],
+            "response_format": ["type": "image", "aspect_ratio": upright ? "3:4" : "4:3", "image_size": "2K"],
+            // not kept at Google for later retrieval
+            "store": false,
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
-            let said = (json?["error"] as? [String: Any])?["message"] as? String
-            throw Failure(message: said ?? "OpenAI answered with error \(status).")
+            let said = (json["error"] as? [String: Any])?["message"] as? String
+            throw Failure(message: said ?? "Gemini answered with error \(status).")
         }
-        guard let first = (json?["data"] as? [[String: Any]])?.first, let text = first["b64_json"] as? String,
-              let bytes = Data(base64Encoded: text), let picture = Imaging.load(bytes) else {
-            throw Failure(message: "OpenAI sent no picture back.")
+        guard let picture = picture(in: json) else {
+            throw Failure(message: reason(in: json) ?? "Gemini sent no picture back.")
         }
         return picture
+    }
+
+    /// The last picture the model made: in the answer's steps, the ones of the model, their image parts.
+    static func picture(in json: [String: Any]) -> CGImage? {
+        let steps = (json["steps"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "model_output" }
+        let parts = steps.flatMap { $0["content"] as? [[String: Any]] ?? [] } + (json["outputs"] as? [[String: Any]] ?? [])
+        for part in parts.reversed() where part["type"] as? String == "image" {
+            if let text = part["data"] as? String, let bytes = Data(base64Encoded: text, options: .ignoreUnknownCharacters),
+               let picture = Imaging.load(bytes) {
+                return picture
+            }
+        }
+        return nil
+    }
+
+    /// Why there is no picture: an error of the answer, or what the model wrote instead.
+    static func reason(in json: [String: Any]) -> String? {
+        if let said = (json["errors"] as? [[String: Any]])?.first?["message"] as? String { return said }
+        let steps = (json["steps"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "model_output" }
+        let texts = steps.flatMap { $0["content"] as? [[String: Any]] ?? [] }.compactMap { $0["text"] as? String }
+        if let last = texts.last, !last.isEmpty { return "Gemini made no picture and said: " + last }
+        if let state = json["status"] as? String, state != "completed" { return "Gemini did not finish (\(state))." }
+        return nil
     }
 }
 
