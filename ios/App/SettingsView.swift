@@ -1,0 +1,110 @@
+import SwiftUI
+
+/// The frame's settings. They are stored on the frame; nothing is sent until Done.
+struct SettingsView: View {
+    @ObservedObject var session: Session
+    let forgotten: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = FrameSettings()
+    @State private var confirmForget = false
+
+    private static let intervals: [(Int, String)] = [
+        (5, "5 minutes"), (10, "10 minutes"), (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours"),
+        (180, "3 hours"), (240, "4 hours"), (360, "6 hours"), (720, "12 hours"), (1440, "1 day"), (2880, "2 days"),
+        (10080, "1 week"),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Name") {
+                    TextField("Name", text: $draft.name)
+                }
+                Section {
+                    Picker("New photo every", selection: $draft.interval) {
+                        ForEach(Self.intervals, id: \.0) { minutes, title in
+                            Text(title).tag(minutes)
+                        }
+                        if !Self.intervals.contains(where: { $0.0 == draft.interval }) {
+                            Text("\(draft.interval) minutes").tag(draft.interval)
+                        }
+                    }
+                    Toggle("Shuffle", isOn: $draft.shuffle)
+                    Toggle("Paused", isOn: $draft.paused)
+                } header: {
+                    Text("Rotation")
+                } footer: {
+                    Text("Each change takes the panel about half a minute, with some flashing.")
+                }
+                Section {
+                    Toggle("Quiet hours", isOn: $draft.quiet)
+                    if draft.quiet {
+                        DatePicker("From", selection: time($draft.quietFrom), displayedComponents: .hourAndMinute)
+                        DatePicker("Until", selection: time($draft.quietTo), displayedComponents: .hourAndMinute)
+                    }
+                } footer: {
+                    Text("No photo changes by itself in quiet hours. The frame has no clock of its own: it takes the time from this phone whenever the app connects.")
+                }
+                Section {
+                    Picker("The frame hangs", selection: $draft.hang) {
+                        ForEach(Hang.allCases) { hang in
+                            Text(hang.title).tag(hang)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: {
+                    Text("How it hangs")
+                } footer: {
+                    Text("Photos are cropped and turned for this before they are sent. Photos already on the frame stay as they were sent.")
+                }
+                if let status = session.status {
+                    Section("About") {
+                        LabeledContent("Photos", value: "\(status.photos)")
+                        LabeledContent("Free space", value: ByteCountFormatter.string(fromByteCount: Int64(status.free), countStyle: .file))
+                    }
+                }
+                Section {
+                    Button("Forget this frame", role: .destructive) { confirmForget = true }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        if draft != session.settings { session.apply(draft) }
+                        dismiss()
+                    }
+                    .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .confirmationDialog("Forget this frame?", isPresented: $confirmForget, titleVisibility: .visible) {
+                Button("Forget", role: .destructive) {
+                    Task {
+                        await session.forget()
+                        dismiss()
+                        forgotten()
+                    }
+                }
+            } message: {
+                Text("This phone can no longer change the frame until it is paired again. The photos stay on the frame.")
+            }
+        }
+        .onAppear { draft = session.settings }
+    }
+
+    /// Minutes after midnight, as the Date a DatePicker wants.
+    private func time(_ minutes: Binding<Int>) -> Binding<Date> {
+        Binding {
+            Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date()
+        } set: { date in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        }
+    }
+}

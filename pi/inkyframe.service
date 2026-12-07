@@ -1,0 +1,15 @@
+[Unit]
+Description=inkyFrame photo frame
+After=bluetooth.target NetworkManager.service
+Wants=bluetooth.target
+
+[Service]
+# root: it sets the clock a phone tells it, drives SPI and GPIO, and starts and stops the hotspot
+ExecStart=/opt/inkyframe/venv/bin/python -m inkyframe --data /var/lib/inkyframe
+WorkingDirectory=/opt/inkyframe
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,81 @@
+# inkyFrame: the iPhone app that feeds a frame over Bluetooth.
+# The Xcode project is generated from this file:  brew install xcodegen && xcodegen
+name: inkyFrame
+
+options:
+  bundleIdPrefix: net.iothing
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: 69M2JRAT8P
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  inkyFrame:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Core
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.iothing.inkyframe
+        PRODUCT_NAME: inkyFrame
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: inkyFrame
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSBluetoothAlwaysUsageDescription: inkyFrame talks to your photo frame over Bluetooth.
+        NSLocalNetworkUsageDescription: For many photos at once, inkyFrame sends them over the frame's own Wi-Fi network.
+        # the frame's hotspot serves plain http on its own address
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    entitlements:
+      path: App/inkyFrame.entitlements
+      properties:
+        # joining the frame's own Wi-Fi for a batch of photos
+        com.apple.developer.networking.HotspotConfiguration: true
+
+  inkyFrameTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: inkyFrame
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.iothing.inkyframe.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  inkyFrame:
+    build:
+      targets:
+        inkyFrame: all
+        inkyFrameTests: [test]
+    test:
+      targets:
+        - inkyFrameTests

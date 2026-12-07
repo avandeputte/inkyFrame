@@ -1,0 +1,243 @@
+import PhotosUI
+import SwiftUI
+
+/// One frame: what it shows now, its photos, and the way to add more.
+struct FrameView: View {
+    @StateObject private var session: Session
+    private let forgotten: () -> Void
+
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var importing: [PhotosPickerItem]?
+    @State private var showSettings = false
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
+
+    init(saved: SavedFrame, link: FrameLink, library: Library, forgotten: @escaping () -> Void) {
+        _session = StateObject(wrappedValue: Session(saved: saved, link: link, library: library))
+        self.forgotten = forgotten
+    }
+
+    var body: some View {
+        Group {
+            switch session.state {
+            case .connecting:
+                ProgressView("Connecting…")
+            case .offline(let reason):
+                ContentUnavailableView {
+                    Label("Not connected", systemImage: "antenna.radiowaves.left.and.right.slash")
+                } description: {
+                    Text(reason)
+                } actions: {
+                    Button("Try again") { Task { await session.open() } }
+                        .buttonStyle(.borderedProminent)
+                }
+            case .ready:
+                photos
+            }
+        }
+        .navigationTitle(session.settings.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if session.state == .ready {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if !session.photos.isEmpty {
+                        Button(selecting ? "Done" : "Select") {
+                            selecting.toggle()
+                            selected = []
+                        }
+                    }
+                    PhotosPicker(selection: $picked, maxSelectionCount: 60, matching: .images) {
+                        Label("Add photos", systemImage: "plus")
+                    }
+                    .disabled(session.sending != nil)
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let sending = session.sending {
+                SendingBar(sending: sending)
+            } else if selecting && !selected.isEmpty {
+                Button(role: .destructive) {
+                    session.delete(Array(selected))
+                    selecting = false
+                    selected = []
+                } label: {
+                    Text("Delete \(selected.count) from the frame").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding()
+                .background(.bar)
+            }
+        }
+        .onChange(of: picked) { _, items in
+            if !items.isEmpty {
+                importing = items
+                picked = []
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { importing != nil }, set: { if !$0 { importing = nil } })) {
+            ImportView(items: importing ?? [], hang: session.settings.hang) { prepared in
+                Task { await session.send(prepared) }
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(session: session, forgotten: forgotten)
+        }
+        .alert("That did not work", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(session.problem ?? "")
+        }
+        .task { await session.open() }
+        .onDisappear { session.close() }
+    }
+
+    private var ratio: CGFloat {
+        CGFloat(session.settings.hang.width) / CGFloat(session.settings.hang.height)
+    }
+
+    private var photos: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                nowShowing
+                if session.photos.isEmpty {
+                    ContentUnavailableView("No photos on the frame", systemImage: "photo.on.rectangle",
+                                           description: Text("Add some with the plus button."))
+                        .padding(.top, 40)
+                } else {
+                    Text("\(session.photos.count) photos").font(.headline)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) {
+                        ForEach(session.photos) { photo in
+                            cell(photo)
+                        }
+                    }
+                }
+            }
+            .padding()
+        }
+        .refreshable { try? await session.reload() }
+    }
+
+    private var nowShowing: some View {
+        VStack(spacing: 12) {
+            if let showing = session.status?.showing {
+                Thumbnail(id: showing, session: session)
+                    .aspectRatio(ratio, contentMode: .fit)
+                    .frame(maxHeight: 260)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .shadow(radius: 3)
+            }
+            Text(caption).font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 28) {
+                Button {
+                    session.step("prev")
+                } label: {
+                    Label("Previous", systemImage: "backward.fill")
+                }
+                Button {
+                    var changed = session.settings
+                    changed.paused.toggle()
+                    session.apply(changed)
+                } label: {
+                    Label(session.settings.paused ? "Resume" : "Pause", systemImage: session.settings.paused ? "play.fill" : "pause.fill")
+                }
+                Button {
+                    session.step("next")
+                } label: {
+                    Label("Next", systemImage: "forward.fill")
+                }
+            }
+            .labelStyle(.iconOnly)
+            .font(.title2)
+            .disabled(session.photos.count < 2 || session.sending != nil)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var caption: String {
+        guard let status = session.status else { return "" }
+        if status.paused { return "Paused" }
+        if let next = status.next {
+            return "Next photo " + next.formatted(.relative(presentation: .named))
+        }
+        return status.photos < 2 ? "A change of photo takes the panel about half a minute." : ""
+    }
+
+    private func cell(_ photo: FramePhoto) -> some View {
+        Thumbnail(id: photo.id, session: session)
+            .aspectRatio(ratio, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(alignment: .bottomTrailing) {
+                if selecting {
+                    Image(systemName: selected.contains(photo.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(.white, .blue)
+                        .padding(4)
+                } else if session.status?.showing == photo.id {
+                    Image(systemName: "eye.fill").font(.caption).padding(4).background(.thinMaterial, in: Circle()).padding(4)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard selecting else { return }
+                if selected.contains(photo.id) {
+                    selected.remove(photo.id)
+                } else {
+                    selected.insert(photo.id)
+                }
+            }
+            .contextMenu {
+                Button {
+                    session.show(photo.id)
+                } label: {
+                    Label("Show now", systemImage: "eye")
+                }
+                Button(role: .destructive) {
+                    session.delete([photo.id])
+                } label: {
+                    Label("Delete from the frame", systemImage: "trash")
+                }
+            }
+    }
+}
+
+/// A photo's small picture: from this phone's cache, else fetched from the frame.
+struct Thumbnail: View {
+    let id: String
+    @ObservedObject var session: Session
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.quaternary)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            }
+        }
+        .task(id: id) {
+            image = await session.thumbnail(id)
+        }
+    }
+}
+
+private struct SendingBar: View {
+    let sending: Sending
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(sending.overWiFi
+                 ? "Sending \(sending.total) photos over the frame's own Wi-Fi…"
+                 : "Sending photo \(min(sending.done + 1, sending.total)) of \(sending.total) over Bluetooth…")
+                .font(.footnote)
+            ProgressView(value: min(1, (Double(sending.done) + (sending.overWiFi ? 0 : sending.fraction)) / Double(max(sending.total, 1))))
+            Text("Keep the app open until it is done.").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(.bar)
+    }
+}

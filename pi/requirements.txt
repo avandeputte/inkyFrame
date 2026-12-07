@@ -1,0 +1,6 @@
+inky>=2.1
+pillow
+numpy
+bless>=0.2.6
+aiohttp
+cryptography

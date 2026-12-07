@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+*.xcodeproj
+xcuserdata/
+DerivedData/
+build/
+App/Info.plist
+App/inkyFrame.entitlements
