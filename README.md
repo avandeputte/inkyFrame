@@ -23,16 +23,13 @@ Impression 13.3 on its header. Set the Wi-Fi country in Raspberry Pi Imager: the
 The install needs the internet once. With the Pi on Wi-Fi and you signed in over SSH:
 
 ```sh
-# on the Mac, from the folder that holds this repository (it is private, so copy it rather than clone it on the Pi)
-scp -r inkyFrame/pi pi@raspberrypi.local:inkyframe-pi
-# on the Pi
-sudo ./inkyframe-pi/install.sh --forget-wifi
+curl -fsSL https://raw.githubusercontent.com/avandeputte/inkyFrame/main/pi/install.sh | sudo bash -s -- --forget-wifi
 ```
 
 `--forget-wifi` removes every saved Wi-Fi network at the end and turns Wi-Fi off, so from then on the frame is on
-no network (and your SSH session ends). Leave it out while you are still trying things; run the installer again
+no network (and your SSH session ends). Leave `-s -- --forget-wifi` off while you are still trying things; run it again
 with it when you are done. To update later, give the Pi a network again (a keyboard and screen, or the SD card in
-Raspberry Pi Imager), copy `pi/` over again, and run the installer again.
+Raspberry Pi Imager) and run the same command again.
 
 The frame shows "No photos yet" until the app sends some.
 
