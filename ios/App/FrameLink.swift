@@ -31,10 +31,10 @@ struct Hello {
 /// One Bluetooth connection to a frame: finding it, the message exchange of docs/PROTOCOL.md, sending a photo.
 @MainActor
 final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
-    static let service = CBUUID(string: "8f2c29d1-af8b-4b48-baca-0ac479dfc34a")
-    static let rxID = CBUUID(string: "8f2c0001-af8b-4b48-baca-0ac479dfc34a")
-    static let txID = CBUUID(string: "8f2c0002-af8b-4b48-baca-0ac479dfc34a")
-    static let dataID = CBUUID(string: "8f2c0003-af8b-4b48-baca-0ac479dfc34a")
+    nonisolated static let service = CBUUID(string: "8f2c29d1-af8b-4b48-baca-0ac479dfc34a")
+    nonisolated static let rxID = CBUUID(string: "8f2c0001-af8b-4b48-baca-0ac479dfc34a")
+    nonisolated static let txID = CBUUID(string: "8f2c0002-af8b-4b48-baca-0ac479dfc34a")
+    nonisolated static let dataID = CBUUID(string: "8f2c0003-af8b-4b48-baca-0ac479dfc34a")
 
     struct Found: Identifiable, Equatable {
         let id: UUID
