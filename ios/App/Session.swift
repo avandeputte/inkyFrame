@@ -120,6 +120,7 @@ final class Session: ObservableObject {
             settings = FrameSettings(try await link.ask("settings").json)
             library.rename(saved.id, to: settings.name)
             try await reload()
+            await Backups.locate()
             backup = Backups.backup(of: saved.id)
             state = .ready
         } catch {
@@ -363,6 +364,7 @@ final class Session: ObservableObject {
             sending = nil
         }
         do {
+            await Backups.locate()
             settings = FrameSettings(try await link.ask("settings").json)
             try await reload()
             let ids = photos.map(\.id)
@@ -391,7 +393,7 @@ final class Session: ObservableObject {
             }
             try Backups.finish(folder, frame: saved.id, name: settings.name, settings: settings.json, photos: all)
             backup = Backups.backup(of: saved.id)
-            notice = "\(all.count) photos and the settings are in the backup on this iPhone, \(fetched) of them new."
+            notice = "\(all.count) photos and the settings are in the backup, \(fetched) of them new. It is in \(Backups.place)."
         } catch let error as FrameError where error.code == "bad_request" {
             problem = "The frame's software is too old to be backed up. Update the frame, then try again."
         } catch {
@@ -409,8 +411,10 @@ final class Session: ObservableObject {
         for start in stride(from: 0, to: missing.count, by: 60) {
             var batch: [Prepared] = []
             for id in missing[start..<min(start + 60, missing.count)] {
-                if let file = try? Data(contentsOf: Backups.file(id, in: backup.folder)), PhotoFile.id(of: file) == id,
-                   let thumbnail = PhotoFile.thumbnail(of: file) {
+                // off the main thread: a file that iCloud has not downloaded yet is fetched while it is read
+                let place = Backups.file(id, in: backup.folder)
+                let read = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: place) }.value
+                if let file = read, PhotoFile.id(of: file) == id, let thumbnail = PhotoFile.thumbnail(of: file) {
                     batch.append(Prepared(id: id, file: file, thumbnail: thumbnail))
                 } else {
                     unreadable += 1

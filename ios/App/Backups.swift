@@ -12,13 +12,56 @@ struct Backup: Identifiable {
     var id: String { frame }
 }
 
-/// The backups, one folder per frame, in the app's Documents where the Files app shows them
-/// (On My iPhone, inkyFrame, Backups). A folder holds `backup.json` and `photos/<id>.ifp`, the files as the frame
-/// stores them.
+/// The backups, one folder per frame. They are kept in the app's own folder in iCloud Drive (iCloud Drive,
+/// inkyFrame, Backups), or, on an iPhone without iCloud Drive, in the app's Documents, which the Files app shows
+/// under On My iPhone, inkyFrame, Backups. A folder holds `backup.json` and `photos/<id>.ifp`, the files as the
+/// frame stores them.
+@MainActor
 enum Backups {
-    static var root: URL {
+    /// The app's folder in iCloud Drive, once `locate` has found it.
+    private static var cloud: URL?
+    private static var located = false
+
+    private static var local: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Backups", isDirectory: true)
+    }
+
+    static var root: URL { cloud ?? local }
+
+    /// Whether the backups are in iCloud Drive (true) or only on this iPhone.
+    static var inCloud: Bool { cloud != nil }
+
+    /// Where a person finds the backups, in words.
+    static var place: String {
+        inCloud ? "iCloud Drive, in the inkyFrame folder, under Backups"
+                : "the Files app, under On My iPhone, inkyFrame, Backups, because iCloud Drive is not on for this iPhone"
+    }
+
+    /// Finds the app's folder in iCloud Drive, which can take a moment the first time, and moves backups that
+    /// were made on the iPhone before into it. Call it before the backups are read or written.
+    static func locate() async {
+        guard !located else { return }
+        let before = local
+        cloud = await Task.detached(priority: .userInitiated) { () -> URL? in
+            let files = FileManager.default
+            guard let container = files.url(forUbiquityContainerIdentifier: nil) else { return nil }
+            let folder = container.appendingPathComponent("Documents", isDirectory: true)
+                .appendingPathComponent("Backups", isDirectory: true)
+            do {
+                try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            } catch {
+                return nil
+            }
+            for old in (try? files.contentsOfDirectory(at: before, includingPropertiesForKeys: nil)) ?? [] {
+                let target = folder.appendingPathComponent(old.lastPathComponent, isDirectory: true)
+                if !files.fileExists(atPath: target.path) {
+                    try? files.setUbiquitous(true, itemAt: old, destinationURL: target)
+                }
+            }
+            return folder
+        }.value
+        located = true
     }
 
     /// The folder for a frame's backup, made if need be and named after the frame as it is called now.
@@ -45,8 +88,11 @@ enum Backups {
         folder.appendingPathComponent("photos", isDirectory: true).appendingPathComponent(id + ".ifp")
     }
 
+    /// Whether the backup has this photo; one that iCloud keeps but has not downloaded to this iPhone counts.
     static func has(_ id: String, in folder: URL) -> Bool {
-        FileManager.default.fileExists(atPath: file(id, in: folder).path)
+        let kept = file(id, in: folder)
+        let waiting = kept.deletingLastPathComponent().appendingPathComponent("." + kept.lastPathComponent + ".icloud")
+        return FileManager.default.fileExists(atPath: kept.path) || FileManager.default.fileExists(atPath: waiting.path)
     }
 
     static func keep(_ data: Data, as id: String, in folder: URL) throws {
@@ -60,7 +106,7 @@ enum Backups {
                                     "made": Int(Date().timeIntervalSince1970), "settings": settings, "photos": photos]
         try JSONSerialization.data(withJSONObject: about, options: [.prettyPrinted, .sortedKeys])
             .write(to: folder.appendingPathComponent("backup.json"), options: .atomic)
-        let kept = Set(photos.map { $0 + ".ifp" })
+        let kept = Set(photos.flatMap { [$0 + ".ifp", "." + $0 + ".ifp.icloud"] })
         let inside = folder.appendingPathComponent("photos", isDirectory: true)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: inside.path)) ?? [] where !kept.contains(name) {
             try? FileManager.default.removeItem(at: inside.appendingPathComponent(name))

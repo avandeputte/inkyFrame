@@ -103,7 +103,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Backup")
                 } footer: {
-                    Text("Copies the frame's photos and settings to this iPhone. The copy is in the Files app, under On My iPhone, inkyFrame, Backups. Photos are kept the way the frame shows them, in its six inks, not as the originals.")
+                    Text("Copies the frame's photos and settings. The copy is in \(Backups.place). Photos are kept the way the frame shows them, in its six inks, not as the originals.")
                 }
                 .disabled(session.sending != nil)
                 if let status = session.status {
@@ -158,7 +158,7 @@ struct SettingsView: View {
     }
 }
 
-/// The backups on this iPhone, of this frame or of another, to put back on the frame.
+/// The backups, of this frame or of another, to put back on the frame.
 private struct RestoreView: View {
     @ObservedObject var session: Session
     let close: () -> Void
@@ -169,7 +169,7 @@ private struct RestoreView: View {
     var body: some View {
         List {
             if backups.isEmpty {
-                Text("There is no backup on this iPhone yet.").foregroundStyle(.secondary)
+                Text("There is no backup yet.").foregroundStyle(.secondary)
             }
             ForEach(backups) { backup in
                 Button {

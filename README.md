@@ -82,8 +82,9 @@ the photo changes and its quiet hours. After that the app connects by itself.
 - Up to five photos go over Bluetooth, a few seconds each. Six or more go over the frame's own Wi-Fi: iOS asks once
   whether the app may join the network `inkyFrame-xxxx`, and the phone returns to its usual network afterwards.
 - Settings: name, how often the photo changes, shuffle, quiet hours, how the frame hangs.
-- Backup, in the settings: Back up now copies the frame's photos and settings to the phone, where the Files app
-  shows them (On My iPhone, inkyFrame, Backups); only photos that are new since the last time are fetched. Restore
+- Backup, in the settings: Back up now copies the frame's photos and settings to the app's folder in iCloud Drive
+  (iCloud Drive, inkyFrame, Backups; on a phone without iCloud Drive, On My iPhone, inkyFrame, Backups in the
+  Files app); only photos that are new since the last time are fetched. Restore
   from a backup puts the photos a frame is missing back on it, on the same frame or another one. The photos are
   kept the way the frame stores them, in its six inks, not as the originals.
 
@@ -96,9 +97,9 @@ across a restart as well as a Pi without a clock chip can.
   then AES-256-GCM). Pairing needs a finger on the frame's button.
 - Photo bytes sent to the frame over Bluetooth are not encrypted, only checked against a hash sent in an encrypted
   request. Photos read back over Bluetooth for a backup are encrypted.
-- Photos stay on the phone and the frame. The one exception is a photo you choose to redraw as an illustration:
-  that cropped photo goes to Google Gemini (under your own key and Google's terms for it) or to Apple's Image
-  Playground, whichever you tap.
+- Photos stay on the phone and the frame, with two exceptions, both your own choice. A photo you choose to redraw as
+  an illustration goes, cropped, to Google Gemini (under your own key and Google's terms for it) or to Apple's
+  Image Playground, whichever you tap. A backup of the frame, if you make one, is kept in your own iCloud Drive.
 - The frame's Wi-Fi network is open, to keep joining simple, and is only up for the minutes a batch takes. It routes
   nowhere, and an upload or a download needs a one-time token that only travels over the encrypted Bluetooth
   channel. Photos sent or fetched over it are not encrypted on the air.

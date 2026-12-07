@@ -13,7 +13,7 @@ settings:
     DEVELOPMENT_TEAM: 69M2JRAT8P
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.1"
+    MARKETING_VERSION: "0.3.2"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -49,9 +49,15 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        # backups are kept in Documents; this shows them in the Files app (On My iPhone, inkyFrame)
+        # without iCloud Drive, backups are kept in Documents; this shows them in the Files app (On My iPhone, inkyFrame)
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # the app's own folder in iCloud Drive, where backups are kept
+        NSUbiquitousContainers:
+          iCloud.net.iothing.inkyframe:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: inkyFrame
+            NSUbiquitousContainerSupportedFolderLevels: Any
         NSBluetoothAlwaysUsageDescription: inkyFrame talks to your photo frame over Bluetooth.
         NSLocalNetworkUsageDescription: For many photos at once, inkyFrame sends them over the frame's own Wi-Fi network.
         # the frame's hotspot serves plain http on its own address
@@ -62,6 +68,13 @@ targets:
       properties:
         # joining the frame's own Wi-Fi for a batch of photos
         com.apple.developer.networking.HotspotConfiguration: true
+        # backups in iCloud Drive
+        com.apple.developer.icloud-services:
+          - CloudDocuments
+        com.apple.developer.icloud-container-identifiers:
+          - iCloud.net.iothing.inkyframe
+        com.apple.developer.ubiquity-container-identifiers:
+          - iCloud.net.iothing.inkyframe
 
   inkyFrameTests:
     type: bundle.unit-test
