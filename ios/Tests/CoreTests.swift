@@ -36,6 +36,25 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Dither.inks(rgba: rgba, width: 16, height: 12, colour: 1.0), Vectors.ditherPure)
     }
 
+    func testEffects() {
+        let width = 120, height = 90
+        var rgba = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                rgba[(y * width + x) * 4] = UInt8((x * 16) % 256)
+                rgba[(y * width + x) * 4 + 1] = UInt8((y * 21) % 256)
+                rgba[(y * width + x) * 4 + 2] = UInt8((x * y * 3) % 256)
+            }
+        }
+        for effect in Effect.allCases where effect != .none {
+            let inks = Effects.inks(rgba: rgba, width: width, height: height, effect: effect, colour: 0.5)
+            XCTAssertEqual(PhotoFile.sha256(Data(inks)), Vectors.effectSHA[effect.rawValue], effect.rawValue)
+        }
+        // a plain photo is the dither alone
+        XCTAssertEqual(Effects.inks(rgba: rgba, width: width, height: height, effect: .none, colour: 0.5),
+                       Dither.inks(rgba: rgba, width: width, height: height, colour: 0.5))
+    }
+
     func testPhotoFile() throws {
         let frame = PhotoFile.frame(inks: pattern(1600, 1200), hang: .landscape)
         let thumbnail = Data([0xFF, 0xD8, 1, 2, 3])

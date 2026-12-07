@@ -61,14 +61,21 @@ enum Dither {
         return out
     }
 
-    /// RGBA bytes of dithered inks as they will look on the panel, for a preview.
-    static func preview(inks: [UInt8]) -> [UInt8] {
+    /// RGBA bytes of inks as they will look on the panel, for a preview. `bright` from 0 to 1 moves the colours
+    /// from how the inks really look towards the pure ones.
+    static func preview(inks: [UInt8], bright: Double = 0) -> [UInt8] {
+        let colours: [(UInt8, UInt8, UInt8)] = (0..<6).map { index in
+            let (pr, pg, pb) = Panel.pure[index]
+            let (sr, sg, sb) = Panel.seen[index]
+            return (UInt8((pr * bright + sr * (1 - bright)).rounded()), UInt8((pg * bright + sg * (1 - bright)).rounded()),
+                    UInt8((pb * bright + sb * (1 - bright)).rounded()))
+        }
         var out = [UInt8](repeating: 255, count: inks.count * 4)
         for (index, ink) in inks.enumerated() {
-            let (r, g, b) = Panel.seen[Int(ink)]
-            out[index * 4] = UInt8(r)
-            out[index * 4 + 1] = UInt8(g)
-            out[index * 4 + 2] = UInt8(b)
+            let (r, g, b) = colours[Int(ink)]
+            out[index * 4] = r
+            out[index * 4 + 1] = g
+            out[index * 4 + 2] = b
         }
         return out
     }

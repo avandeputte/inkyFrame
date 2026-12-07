@@ -64,19 +64,27 @@ enum Imaging {
     }
 
     /// How the photo will look on the panel.
-    static func preview(_ image: CGImage, crop: Crop, hang: Hang, colour: Double) -> UIImage? {
+    static func preview(_ image: CGImage, crop: Crop, hang: Hang, colour: Double, effect: Effect) -> UIImage? {
         guard let rgba = render(image, crop: crop, width: hang.width, height: hang.height) else { return nil }
-        let inks = Dither.inks(rgba: rgba, width: hang.width, height: hang.height, colour: colour)
+        let inks = Effects.inks(rgba: rgba, width: hang.width, height: hang.height, effect: effect, colour: colour)
         return self.image(rgba: Dither.preview(inks: inks), width: hang.width, height: hang.height)
     }
 
-    /// Crop, dither, turn, pack: the file for the frame and the small picture for lists.
-    static func prepare(_ image: CGImage, crop: Crop, hang: Hang, colour: Double) -> Prepared? {
-        guard let rgba = render(image, crop: crop, width: hang.width, height: hang.height),
-              let thumbnail = thumbnail(rgba: rgba, width: hang.width, height: hang.height) else { return nil }
-        let inks = Dither.inks(rgba: rgba, width: hang.width, height: hang.height, colour: colour)
-        guard let file = PhotoFile.build(frame: PhotoFile.frame(inks: inks, hang: hang), thumbnail: thumbnail) else { return nil }
+    /// Crop, give it its look, dither, turn, pack: the file for the frame and the small picture for lists.
+    static func prepare(_ image: CGImage, crop: Crop, hang: Hang, colour: Double, effect: Effect) -> Prepared? {
+        guard let rgba = render(image, crop: crop, width: hang.width, height: hang.height) else { return nil }
+        let inks = Effects.inks(rgba: rgba, width: hang.width, height: hang.height, effect: effect, colour: colour)
+        // a plain photo is listed as it was taken, one with an effect as its inks, a little brighter than they are
+        let listed = effect == .none ? rgba : Dither.preview(inks: inks, bright: 0.6)
+        guard let thumbnail = thumbnail(rgba: listed, width: hang.width, height: hang.height),
+              let file = PhotoFile.build(frame: PhotoFile.frame(inks: inks, hang: hang), thumbnail: thumbnail) else { return nil }
         return Prepared(id: PhotoFile.id(of: file), file: file, thumbnail: thumbnail)
+    }
+
+    /// The cropped picture at the frame's size as a JPEG, to hand to something that redraws it.
+    static func jpeg(_ image: CGImage, crop: Crop, hang: Hang) -> Data? {
+        guard let rgba = render(image, crop: crop, width: hang.width, height: hang.height) else { return nil }
+        return self.image(rgba: rgba, width: hang.width, height: hang.height)?.jpegData(compressionQuality: 0.9)
     }
 
     private static func thumbnail(rgba: [UInt8], width: Int, height: Int) -> Data? {

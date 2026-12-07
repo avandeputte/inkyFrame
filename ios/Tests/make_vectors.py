@@ -17,7 +17,9 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "..", "..", "pi"))
+sys.path.insert(0, here)
 from inkyframe import photo  # noqa: E402
+import effects_reference  # noqa: E402
 
 INKS = numpy.array(photo.INKS, dtype=numpy.uint8)
 
@@ -80,6 +82,11 @@ lines.append("    ]")
 for colour, name in ((0.5, "ditherHalf"), (1.0, "ditherPure")):
     values = dither(test_picture(16, 12), 16, 12, colour)
     lines.append("    static let %s: [UInt8] = [%s]" % (name, ", ".join(map(str, values))))
+lines.append("    static let effectSHA: [String: String] = [")
+for name in sorted(effects_reference.EFFECTS):
+    inks = effects_reference.apply(name, test_picture(120, 90))
+    lines.append('        "%s": "%s",' % (name, hashlib.sha256(bytes(inks.astype(numpy.uint8).ravel().tolist())).hexdigest()))
+lines.append("    ]")
 lines.append('    static let sealedReply = "%s"' % base64.b64encode(sealed).decode())
 lines.append('    static let pairedKey = "%s"' % paired.hex())
 lines.append('    static let framePublic = "%s"' % base64.b64encode(frame_public).decode())

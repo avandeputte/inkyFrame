@@ -4,8 +4,41 @@ import SwiftUI
 /// A picked photo before it is sent: the picture and which part of it goes on the frame.
 struct Draft: Identifiable {
     let id = UUID()
-    let image: CGImage
+    var image: CGImage
     var crop = Crop()
+    var effect = Effect.none
+    /// The photo as picked and its crop, kept while a redrawn picture stands in for it, and what that one is called.
+    var original: (image: CGImage, crop: Crop)?
+    var look: String?
+    /// Counts up whenever `image` is replaced.
+    var version = 0
+
+    /// What was done to the photo besides cropping, for a label.
+    var label: String? {
+        switch (look, effect) {
+        case (nil, .none): return nil
+        case (let look?, .none): return look
+        case (nil, let effect): return effect.title
+        case (let look?, let effect): return look + ", " + effect.title
+        }
+    }
+
+    mutating func redrawn(as picture: CGImage, look: String) {
+        if original == nil { original = (image, crop) }
+        image = picture
+        crop = Crop()
+        self.look = look
+        version += 1
+    }
+
+    mutating func backToThePhoto() {
+        guard let original else { return }
+        image = original.image
+        crop = original.crop
+        self.original = nil
+        look = nil
+        version += 1
+    }
 }
 
 /// After picking: every photo cropped to the frame's shape, adjustable, then prepared and handed over to send.
@@ -38,8 +71,8 @@ struct ImportView: View {
                     .padding(40)
                 } else {
                     ScrollView {
-                        Label(skipped > 0 ? "Tap a photo to crop or reframe it. \(skipped) could not be read."
-                                          : "Tap a photo to crop or reframe it.", systemImage: "crop")
+                        Label(skipped > 0 ? "Tap a photo to crop it or give it a look. \(skipped) could not be read."
+                                          : "Tap a photo to crop it or give it a look.", systemImage: "crop")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding([.horizontal, .top])
@@ -49,11 +82,22 @@ struct ImportView: View {
                                     .aspectRatio(ratio, contentMode: .fit)
                                     .clipShape(RoundedRectangle(cornerRadius: 4))
                                     .overlay(alignment: .bottomTrailing) {
-                                        Image(systemName: draft.crop == Crop() ? "crop" : "checkmark")
+                                        Image(systemName: draft.crop == Crop() && draft.label == nil ? "crop" : "checkmark")
                                             .font(.footnote.weight(.semibold))
                                             .padding(7)
                                             .background(.thinMaterial, in: Circle())
                                             .padding(6)
+                                    }
+                                    .overlay(alignment: .bottomLeading) {
+                                        if let label = draft.label {
+                                            Text(label)
+                                                .font(.caption2.weight(.semibold))
+                                                .lineLimit(1)
+                                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                                .background(.thinMaterial, in: Capsule())
+                                                .padding(6)
+                                                .padding(.trailing, 40)
+                                        }
                                     }
                                     .contentShape(Rectangle())
                                     .onTapGesture { editing = draft.id }
@@ -111,7 +155,7 @@ struct ImportView: View {
             var ready: [Prepared] = []
             for draft in work {
                 let made = await Task.detached(priority: .userInitiated) {
-                    Imaging.prepare(draft.image, crop: draft.crop, hang: hang, colour: colour)
+                    Imaging.prepare(draft.image, crop: draft.crop, hang: hang, colour: colour, effect: draft.effect)
                 }.value
                 // the same picture picked twice makes the same file
                 if let made, !ready.contains(where: { $0.id == made.id }) { ready.append(made) }
@@ -141,7 +185,8 @@ struct CropView: View {
     }
 }
 
-/// Drag and pinch to choose the part of the photo that shows, and see it as the six inks will make it.
+/// Drag and pinch to choose the part of the photo that shows, give it a look, and see it as the six inks will
+/// make it.
 struct CropEditor: View {
     @Binding var draft: Draft
     let hang: Hang
@@ -150,6 +195,7 @@ struct CropEditor: View {
     @State private var start: Crop?
     @State private var asOnFrame = false
     @State private var preview: UIImage?
+    @State private var redrawing = false
 
     private var ratio: CGFloat { CGFloat(hang.width) / CGFloat(hang.height) }
 
@@ -176,26 +222,52 @@ struct CropEditor: View {
                 .gesture(drag(in: size).simultaneously(with: pinch))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if asOnFrame {
+            Picker("Look", selection: $draft.effect) {
+                ForEach(Effect.allCases) { effect in
+                    Text(effect.title).tag(effect)
+                }
+            }
+            .pickerStyle(.segmented)
+            if asOnFrame && draft.effect == .none {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Colour strength").font(.footnote)
                     Slider(value: $colour, in: 0...1)
-                    Text("Applies to every photo you send.").font(.caption).foregroundStyle(.secondary)
+                    Text("Applies to every plain photo you send.").font(.caption).foregroundStyle(.secondary)
                 }
-            } else {
+            } else if !asOnFrame {
                 Text("Drag to move, pinch to zoom.").font(.footnote).foregroundStyle(.secondary)
             }
+            Button {
+                redrawing = true
+            } label: {
+                Label(draft.look.map { "Redrawn as \($0)" } ?? "Redraw as an illustration…", systemImage: "paintbrush.pointed")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
         }
         .padding()
         .navigationTitle("Adjust")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Reset") { draft.crop = Crop() }
-                    .disabled(draft.crop == Crop())
+                Button("Reset") {
+                    draft.backToThePhoto()
+                    draft.crop = Crop()
+                    draft.effect = .none
+                }
+                .disabled(draft.crop == Crop() && draft.effect == .none && draft.original == nil)
             }
         }
-        .task(id: PreviewKey(on: asOnFrame, crop: draft.crop, colour: colour)) {
+        .sheet(isPresented: $redrawing) {
+            RestyleView(draft: $draft, hang: hang)
+        }
+        .onChange(of: draft.effect) { _, effect in
+            // dots only show as the frame will make them
+            if effect != .none { asOnFrame = true }
+            preview = nil
+        }
+        .onChange(of: draft.version) { _, _ in preview = nil }
+        .task(id: PreviewKey(on: asOnFrame, crop: draft.crop, colour: colour, effect: draft.effect, version: draft.version)) {
             guard asOnFrame else {
                 preview = nil
                 return
@@ -203,9 +275,9 @@ struct CropEditor: View {
             // wait for the slider or the finger to rest
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }
-            let image = draft.image, crop = draft.crop, hang = self.hang, colour = self.colour
+            let image = draft.image, crop = draft.crop, hang = self.hang, colour = self.colour, effect = draft.effect
             let made = await Task.detached(priority: .userInitiated) {
-                Imaging.preview(image, crop: crop, hang: hang, colour: colour)
+                Imaging.preview(image, crop: crop, hang: hang, colour: colour, effect: effect)
             }.value
             if !Task.isCancelled { preview = made }
         }
@@ -215,6 +287,8 @@ struct CropEditor: View {
         let on: Bool
         let crop: Crop
         let colour: Double
+        let effect: Effect
+        let version: Int
     }
 
     private func fit(in space: CGSize) -> CGSize {
