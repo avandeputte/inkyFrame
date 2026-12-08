@@ -56,6 +56,8 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     /// The frame inside the app, while that is the one connected to. It takes the place of everything Bluetooth.
     private var demo: DemoFrame?
+    /// Whether the frame inside the app is the one connected to. It has no Wi-Fi of its own.
+    var isDemo: Bool { demo != nil }
 
     private var key: SymmetricKey?
     private var kid = Data()

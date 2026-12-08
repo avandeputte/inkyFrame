@@ -66,14 +66,16 @@ struct Sending: Equatable {
     var fetching = false  // a backup: the photos come from the frame
     var drawing = false  // a backup: its pictures are being made
 
+    private var count: String { total == 1 ? "1 photo" : "\(total) photos" }
+
     var title: String {
         if drawing { return "Making pictures of the photos in the backup…" }
         if fetching {
             if total == 0 { return "Looking at what the backup already has…" }
-            return overWiFi ? "Backing up \(total) photos over the frame's own Wi-Fi…"
-                            : "Backing up photo \(min(done + 1, total)) of \(total) over Bluetooth…"
+            return overWiFi ? "Backing up \(count) over the frame's own Wi-Fi…"
+                            : "Backing up photo \(min(done + 1, total)) of \(total)…"
         }
-        return overWiFi ? "Sending \(total) photos over the frame's own Wi-Fi…"
+        return overWiFi ? "Sending \(count) over the frame's own Wi-Fi…"
                         : "Sending photo \(min(done + 1, total)) of \(total) over Bluetooth…"
     }
 }
@@ -87,8 +89,9 @@ final class Session: ObservableObject {
         case offline(String)
     }
 
-    /// From this many photos on, a batch goes over the frame's own Wi-Fi instead of Bluetooth.
-    static let hotspotFrom = 6
+    /// What a backup or a restore says when the frame's own Wi-Fi could not be used. They never go over Bluetooth,
+    /// where a photo takes minutes.
+    static let noWiFi = "The iPhone could not use the frame's own Wi-Fi, and a backup or a restore only goes over that network. When iOS asks to join the frame's network, choose Join, and keep the iPhone close to the frame."
 
     let saved: SavedFrame
     private let link: FrameLink
@@ -244,6 +247,8 @@ final class Session: ObservableObject {
 
     // MARK: sending photos
 
+    /// Sends photos over the frame's own Wi-Fi, one photo or many. Only what the Wi-Fi did not manage goes over
+    /// Bluetooth, which is much slower.
     func send(_ items: [Prepared]) async {
         guard !items.isEmpty, sending == nil else { return }
         for item in items { Thumbnails.put(item.id, item.thumbnail) }
@@ -253,9 +258,11 @@ final class Session: ObservableObject {
             sending = nil
         }
         var left = items
-        sending = Sending(done: 0, total: items.count, fraction: 0, overWiFi: items.count >= Self.hotspotFrom)
+        // the frame inside the app has no network: its photos take the short way
+        let wifi = !link.isDemo
+        sending = Sending(done: 0, total: items.count, fraction: 0, overWiFi: wifi)
         do {
-            if items.count >= Self.hotspotFrom {
+            if wifi {
                 // whatever the hotspot did not manage goes over Bluetooth after all
                 left = await sendOverHotspot(items)
                 sending?.overWiFi = false
@@ -314,6 +321,47 @@ final class Session: ObservableObject {
             return left
         }
         return rest ?? ids
+    }
+
+    /// Puts photo files of a backup on the frame over the frame's own Wi-Fi, and never over Bluetooth. Returns how
+    /// many files in the backup could not be read, or nil when it stopped early and has said why.
+    private func restoreOverHotspot(_ ids: [String], from folder: URL) async -> Int? {
+        UIApplication.shared.isIdleTimerDisabled = true
+        sending = Sending(done: 0, total: ids.count, fraction: 0, overWiFi: true)
+        // a photo at a time from the backup's files, so that a large backup is never in memory whole
+        let outcome = await overHotspot { http, base, token -> (skipped: Int, whole: Bool) in
+            var skipped = 0
+            for id in ids {
+                // off the main thread: a file that iCloud has not downloaded yet is fetched while it is read
+                let place = Backups.file(id, in: folder)
+                let read = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: place) }.value
+                guard let file = read, PhotoFile.id(of: file) == id, let thumbnail = PhotoFile.thumbnail(of: file) else {
+                    skipped += 1
+                    continue
+                }
+                Thumbnails.put(id, thumbnail)
+                var request = URLRequest(url: base.appendingPathComponent("photo"))
+                request.httpMethod = "PUT"
+                request.timeoutInterval = 30
+                request.setValue(token, forHTTPHeaderField: "X-Frame-Token")
+                guard let (_, answer) = try? await http.upload(for: request, from: file),
+                      (answer as? HTTPURLResponse)?.statusCode == 200 else {
+                    return (skipped, false)
+                }
+                self.sending?.done += 1
+            }
+            return (skipped, true)
+        }
+        UIApplication.shared.isIdleTimerDisabled = false
+        let put = sending?.done ?? 0
+        sending = nil
+        _ = try? await reload()
+        guard let outcome, outcome.whole else {
+            problem = put == 0 ? Self.noWiFi
+                : "The frame's own Wi-Fi was lost after \(put) of \(ids.count) photos. Restore again to put the rest back."
+            return nil
+        }
+        return outcome.skipped
     }
 
     /// Has the frame bring up its own Wi-Fi, joins it and runs `work` there. Nil when the network could not be used.
@@ -400,12 +448,19 @@ final class Session: ObservableObject {
             let folder = try Backups.folder(for: saved.id, name: settings.name)
             var missing = ids.filter { !Backups.has($0, in: folder) }
             let fetched = missing.count
-            sending = Sending(done: 0, total: missing.count, fraction: 0, overWiFi: missing.count >= Self.hotspotFrom,
-                              fetching: true)
-            if missing.count >= Self.hotspotFrom {
-                // whatever the hotspot did not manage comes over Bluetooth after all
+            // the frame inside the app has no network: its photos take the short way
+            let wifi = !link.isDemo
+            sending = Sending(done: 0, total: missing.count, fraction: 0, overWiFi: wifi, fetching: true)
+            if wifi, !missing.isEmpty {
                 missing = await fetchOverHotspot(missing, into: folder)
-                sending?.overWiFi = false
+                if !missing.isEmpty {
+                    // Not over Bluetooth instead: a photo takes minutes there. What came is kept, so the next
+                    // backup only fetches the rest.
+                    let came = fetched - missing.count
+                    problem = came == 0 ? Self.noWiFi
+                        : "The frame's own Wi-Fi was lost after \(came) of \(fetched) photos. Back up now again to fetch the rest."
+                    return
+                }
             }
             for id in missing {
                 sending?.fraction = 0
@@ -447,21 +502,25 @@ final class Session: ObservableObject {
         let here = Set(photos.map(\.id))
         let missing = backup.photos.filter { !here.contains($0) }
         var unreadable = 0
-        // a batch at a time, so that a large backup is never in memory whole
-        for start in stride(from: 0, to: missing.count, by: 60) {
-            var batch: [Prepared] = []
-            for id in missing[start..<min(start + 60, missing.count)] {
-                // off the main thread: a file that iCloud has not downloaded yet is fetched while it is read
-                let place = Backups.file(id, in: backup.folder)
-                let read = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: place) }.value
-                if let file = read, PhotoFile.id(of: file) == id, let thumbnail = PhotoFile.thumbnail(of: file) {
-                    batch.append(Prepared(id: id, file: file, thumbnail: thumbnail))
-                } else {
-                    unreadable += 1
+        if link.isDemo {
+            // the frame inside the app has no network; a batch at a time, so that a backup is never in memory whole
+            for start in stride(from: 0, to: missing.count, by: 60) {
+                var batch: [Prepared] = []
+                for id in missing[start..<min(start + 60, missing.count)] {
+                    let place = Backups.file(id, in: backup.folder)
+                    let read = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: place) }.value
+                    if let file = read, PhotoFile.id(of: file) == id, let thumbnail = PhotoFile.thumbnail(of: file) {
+                        batch.append(Prepared(id: id, file: file, thumbnail: thumbnail))
+                    } else {
+                        unreadable += 1
+                    }
                 }
+                await send(batch)
+                if problem != nil || state != .ready { return }
             }
-            await send(batch)
-            if problem != nil || state != .ready { return }
+        } else if !missing.isEmpty {
+            guard let skipped = await restoreOverHotspot(missing, from: backup.folder) else { return }
+            unreadable = skipped
         }
         if too, let wanted = backup.settings {
             apply(FrameSettings(wanted))

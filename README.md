@@ -1,8 +1,8 @@
 # inkyFrame
 
 A photo frame on a Pimoroni Inky Impression 13.3 (1600 x 1200, six inks) that never joins a network. An iPhone app
-sends it photos and settings over Bluetooth. For a large batch the app asks the frame to switch on its own Wi-Fi
-network for a few minutes, sends over that, and the network goes off again.
+talks to it over Bluetooth. To send photos, the app asks the frame to switch on its own Wi-Fi network for as long
+as that takes, sends over that, and the network goes off again.
 
 | folder | what |
 |---|---|
@@ -85,8 +85,9 @@ works on it, also in the simulator, except the frame's own Wi-Fi: photos always 
 - Tap a photo on the frame to see it large, the way the frame shows it in its six inks, and to show it on the
   frame now or delete it from the frame. The large picture is read back from the frame the first time, which takes
   a while over Bluetooth; a photo that is in the backup shows at once.
-- Up to five photos go over Bluetooth, a few seconds each. Six or more go over the frame's own Wi-Fi: iOS asks once
-  whether the app may join the network `inkyFrame-xxxx`, and the phone returns to its usual network afterwards.
+- Photos go over the frame's own Wi-Fi, one photo or many: iOS asks whether the app may join the network
+  `inkyFrame-xxxx`, and the phone returns to its usual network afterwards. If the network cannot be used, the
+  photos go over Bluetooth, which is much slower. A backup and a restore only go over the frame's Wi-Fi.
 - Settings: name, how often the photo changes, shuffle, quiet hours, how the frame hangs.
 - Backup, in the settings: Back up now copies the frame's photos and settings to the app's folder in iCloud Drive
   (iCloud Drive, inkyFrame, Backups; on a phone without iCloud Drive, On My iPhone, inkyFrame, Backups in the

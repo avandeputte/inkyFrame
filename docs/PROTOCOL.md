@@ -118,7 +118,7 @@ Ask `get` with `at` 0, then again with `at` the number of bytes received so far,
 file's id (the start of its SHA-256) is the check that it arrived whole. A frame that does not know `get` answers
 `bad_request`.
 
-## Hotspot, for many photos
+## Hotspot, for photos
 
 `hotspot_on` makes the frame start its own Wi-Fi network with a small HTTP server; nothing is routed anywhere. The
 network is open (`psk` is empty; a frame may name a WPA2 password there instead) with a fresh name suffix every

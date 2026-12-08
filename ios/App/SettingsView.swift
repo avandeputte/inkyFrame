@@ -104,7 +104,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Backup")
                 } footer: {
-                    Text("Copies the frame's photos and settings. The copy is in \(Backups.place). Photos are kept the way the frame shows them, in its six inks, not as the originals: as a picture you can open, in pictures, and as the file the frame needs, in photos.")
+                    Text("Copies the frame's photos and settings. The copy is in \(Backups.place). Photos are kept the way the frame shows them, in its six inks, not as the originals: as a picture you can open, in pictures, and as the file the frame needs, in photos. A backup and a restore go over the frame's own Wi-Fi: iOS asks whether the app may join it.")
                 }
                 .disabled(session.sending != nil)
                 if let status = session.status {

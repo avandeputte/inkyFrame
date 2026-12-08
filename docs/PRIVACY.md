@@ -15,8 +15,8 @@ analytics, and it does not track you. Your photos go from your iPhone to your ow
 - **Choosing photos.** You pick photos with the iPhone's own photo picker. The app sees only the photos you pick,
   not your library.
 - **Sending them to the frame.** The app crops each photo, turns it into the frame's six ink colours on the
-  iPhone, and sends the result to your frame over Bluetooth, or, for many photos at once, over the frame's own
-  Wi-Fi network. The Bluetooth messages are encrypted with a key that only your iPhone and your frame hold.
+  iPhone, and sends the result to your frame over the frame's own Wi-Fi network, or over Bluetooth when that
+  network cannot be used. The Bluetooth messages are encrypted with a key that only your iPhone and your frame hold.
   Nothing goes over the internet.
 - **Backups.** If you make a backup, the frame's photos and settings are copied to the app's folder in your own
   iCloud Drive, or to the iPhone itself when iCloud Drive is off. Apple stores your iCloud Drive under its own
