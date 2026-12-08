@@ -15,7 +15,7 @@ struct Backup: Identifiable {
 /// The backups, one folder per frame. They are kept in the app's own folder in iCloud Drive (iCloud Drive,
 /// inkyFrame, Backups), or, on an iPhone without iCloud Drive, in the app's Documents, which the Files app shows
 /// under On My iPhone, inkyFrame, Backups. A folder holds `backup.json` and `photos/<id>.ifp`, the files as the
-/// frame stores them.
+/// frame stores them, and `pictures/<id>.png`, the same photos as pictures any app can open.
 @MainActor
 enum Backups {
     /// The app's folder in iCloud Drive, once `locate` has found it.
@@ -74,8 +74,10 @@ enum Backups {
         if let old = existing(frame), old.lastPathComponent != wanted.lastPathComponent {
             try files.moveItem(at: old, to: wanted)
         }
-        try files.createDirectory(at: wanted.appendingPathComponent("photos", isDirectory: true),
-                                  withIntermediateDirectories: true)
+        for part in ["photos", "pictures"] {
+            try files.createDirectory(at: wanted.appendingPathComponent(part, isDirectory: true),
+                                      withIntermediateDirectories: true)
+        }
         return wanted
     }
 
@@ -88,9 +90,21 @@ enum Backups {
         folder.appendingPathComponent("photos", isDirectory: true).appendingPathComponent(id + ".ifp")
     }
 
+    /// The picture of a photo that any app can open.
+    static func picture(_ id: String, in folder: URL) -> URL {
+        folder.appendingPathComponent("pictures", isDirectory: true).appendingPathComponent(id + ".png")
+    }
+
     /// Whether the backup has this photo; one that iCloud keeps but has not downloaded to this iPhone counts.
     static func has(_ id: String, in folder: URL) -> Bool {
-        let kept = file(id, in: folder)
+        present(file(id, in: folder))
+    }
+
+    static func hasPicture(_ id: String, in folder: URL) -> Bool {
+        present(picture(id, in: folder))
+    }
+
+    private static func present(_ kept: URL) -> Bool {
         let waiting = kept.deletingLastPathComponent().appendingPathComponent("." + kept.lastPathComponent + ".icloud")
         return FileManager.default.fileExists(atPath: kept.path) || FileManager.default.fileExists(atPath: waiting.path)
     }
@@ -100,16 +114,18 @@ enum Backups {
         try data.write(to: file(id, in: folder), options: .atomic)
     }
 
-    /// Writes down what the backup holds, and removes the photo files that are not part of it.
+    /// Writes down what the backup holds, and removes the photo files and pictures that are not part of it.
     static func finish(_ folder: URL, frame: String, name: String, settings: [String: Any], photos: [String]) throws {
         let about: [String: Any] = ["version": 1, "frame": frame, "name": name,
                                     "made": Int(Date().timeIntervalSince1970), "settings": settings, "photos": photos]
         try JSONSerialization.data(withJSONObject: about, options: [.prettyPrinted, .sortedKeys])
             .write(to: folder.appendingPathComponent("backup.json"), options: .atomic)
-        let kept = Set(photos.flatMap { [$0 + ".ifp", "." + $0 + ".ifp.icloud"] })
-        let inside = folder.appendingPathComponent("photos", isDirectory: true)
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: inside.path)) ?? [] where !kept.contains(name) {
-            try? FileManager.default.removeItem(at: inside.appendingPathComponent(name))
+        for (part, ending) in [("photos", ".ifp"), ("pictures", ".png")] {
+            let kept = Set(photos.flatMap { [$0 + ending, "." + $0 + ending + ".icloud"] })
+            let inside = folder.appendingPathComponent(part, isDirectory: true)
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: inside.path)) ?? [] where !kept.contains(name) {
+                try? FileManager.default.removeItem(at: inside.appendingPathComponent(name))
+            }
         }
     }
 

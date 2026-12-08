@@ -86,7 +86,8 @@ the photo changes and its quiet hours. After that the app connects by itself.
   (iCloud Drive, inkyFrame, Backups; on a phone without iCloud Drive, On My iPhone, inkyFrame, Backups in the
   Files app); only photos that are new since the last time are fetched. Restore
   from a backup puts the photos a frame is missing back on it, on the same frame or another one. The photos are
-  kept the way the frame stores them, in its six inks, not as the originals.
+  kept the way the frame stores them, in its six inks, not as the originals: in `photos` as the files a frame
+  takes, and in `pictures` as PNG pictures that any app can open.
 
 The frame has no clock of its own. It takes the time from the phone every time the app connects, and keeps it
 across a restart as well as a Pi without a clock chip can.

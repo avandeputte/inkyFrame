@@ -66,6 +66,15 @@ enum PhotoFile {
         return bytes.subdata(in: 16..<(16 + thumbnail))
     }
 
+    /// The 960,000 bytes for the panel inside a photo file, or nil when the file is not one.
+    static func panel(of file: Data) -> [UInt8]? {
+        guard let thumbnail = thumbnail(of: file) else { return nil }
+        let deflated = [UInt8](Data(file).dropFirst(16 + thumbnail.count))
+        var out = [UInt8](repeating: 0, count: Panel.frameBytes + 16)
+        let count = compression_decode_buffer(&out, out.count, deflated, deflated.count, nil, COMPRESSION_ZLIB)
+        return count == Panel.frameBytes ? Array(out.prefix(count)) : nil
+    }
+
     /// A photo's id: the first 8 bytes of the SHA-256 of its file, in hex.
     static func id(of file: Data) -> String {
         String(sha256(file).prefix(16))

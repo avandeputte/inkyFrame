@@ -1,5 +1,7 @@
 import Compression
+import CoreGraphics
 import CryptoKit
+import ImageIO
 import XCTest
 @testable import inkyFrame
 
@@ -76,6 +78,39 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(PhotoFile.thumbnail(of: file.dropLast(1)))
         XCTAssertNil(PhotoFile.thumbnail(of: Data("junk".utf8)))
         XCTAssertNil(PhotoFile.build(frame: frame, thumbnail: Data(count: PhotoFile.thumbnailMax + 1)))
+    }
+
+    func testPictureOfAPhotoFile() throws {
+        XCTAssertEqual(Picture.crc32(Data("123456789".utf8)), 0xCBF4_3926)
+        XCTAssertEqual(Picture.adler32([UInt8]("Wikipedia".utf8)), 0x11E6_0398)
+        for hang in Hang.allCases {
+            let inks = pattern(hang.width, hang.height)
+            let frame = PhotoFile.frame(inks: inks, hang: hang)
+            let file = try XCTUnwrap(PhotoFile.build(frame: frame, thumbnail: Data([0xFF, 0xD8])))
+            XCTAssertEqual(PhotoFile.panel(of: file), frame)
+            // an independent reader, the system's, must see the photo upright in the colours of its inks
+            let png = try XCTUnwrap(Picture.png(frame: frame, hang: hang))
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(image.width, hang.width)
+            XCTAssertEqual(image.height, hang.height)
+            var rgba = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            rgba.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                        bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            }
+            var index = 0
+            while index < inks.count {
+                let colour = Picture.colours[Int(inks[index])]
+                XCTAssertEqual(Int(rgba[index * 4]), Int(colour.0), accuracy: 2, "\(hang.rawValue) red at \(index)")
+                XCTAssertEqual(Int(rgba[index * 4 + 1]), Int(colour.1), accuracy: 2, "\(hang.rawValue) green at \(index)")
+                XCTAssertEqual(Int(rgba[index * 4 + 2]), Int(colour.2), accuracy: 2, "\(hang.rawValue) blue at \(index)")
+                index += 997
+            }
+        }
+        XCTAssertNil(PhotoFile.panel(of: Data("junk".utf8)))
     }
 
     func testFragments() {

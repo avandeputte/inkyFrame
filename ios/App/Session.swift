@@ -64,8 +64,10 @@ struct Sending: Equatable {
     var fraction = 0.0  // of the photo on its way
     var overWiFi = false
     var fetching = false  // a backup: the photos come from the frame
+    var drawing = false  // a backup: its pictures are being made
 
     var title: String {
+        if drawing { return "Making pictures of the photos in the backup…" }
         if fetching {
             if total == 0 { return "Looking at what the backup already has…" }
             return overWiFi ? "Backing up \(total) photos over the frame's own Wi-Fi…"
@@ -390,6 +392,17 @@ final class Session: ObservableObject {
             var all = ids
             if keeping, let before = backup {
                 all += before.photos.filter { !ids.contains($0) && Backups.has($0, in: folder) }
+            }
+            // a picture of every photo that any app can open, also for photos backed up before there were pictures
+            let hang = settings.hang
+            for id in all where !Backups.hasPicture(id, in: folder) {
+                sending?.drawing = true
+                let from = Backups.file(id, in: folder), to = Backups.picture(id, in: folder)
+                await Task.detached(priority: .userInitiated) {
+                    guard let file = try? Data(contentsOf: from), let frame = PhotoFile.panel(of: file),
+                          let png = Picture.png(frame: frame, hang: hang) else { return }
+                    try? png.write(to: to, options: .atomic)
+                }.value
             }
             try Backups.finish(folder, frame: saved.id, name: settings.name, settings: settings.json, photos: all)
             backup = Backups.backup(of: saved.id)
