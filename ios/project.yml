@@ -30,6 +30,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: net.iothing.inkyframe
         PRODUCT_NAME: inkyFrame
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # iPhone only; it has to be said on the target, where XcodeGen's own default is iPhone and iPad
+        TARGETED_DEVICE_FAMILY: "1"
     info:
       path: App/Info.plist
       properties:
