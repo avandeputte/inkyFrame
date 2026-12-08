@@ -95,6 +95,8 @@ final class Session: ObservableObject {
     private let library: Library
 
     @Published private(set) var state = State.connecting
+    /// The frame answered that it does not know this phone, as after a reset of the frame: only pairing again helps.
+    @Published private(set) var unknownToFrame = false
     @Published private(set) var status: FrameStatus?
     @Published private(set) var settings = FrameSettings()
     @Published private(set) var photos: [FramePhoto] = []
@@ -112,7 +114,9 @@ final class Session: ObservableObject {
 
     func open() async {
         state = .connecting
+        unknownToFrame = false
         guard let key = library.key(for: saved.id), let kid = Wire.hex(saved.kid) else {
+            unknownToFrame = true
             state = .offline(FrameError(code: "unpaired").localizedDescription)
             return
         }
@@ -126,6 +130,7 @@ final class Session: ObservableObject {
             backup = Backups.backup(of: saved.id)
             state = .ready
         } catch {
+            unknownToFrame = (error as? FrameError)?.code == "unpaired"
             state = .offline(error.localizedDescription)
         }
     }
@@ -200,8 +205,10 @@ final class Session: ObservableObject {
         }
     }
 
+    /// Drops the frame from this phone. The frame is told when it can be reached; when it cannot, it keeps a key
+    /// that nothing uses any more.
     func forget() async {
-        _ = try? await link.ask("unpair")
+        if link.connected { _ = try? await link.ask("unpair") }
         link.disconnect()
         library.remove(saved.id)
     }

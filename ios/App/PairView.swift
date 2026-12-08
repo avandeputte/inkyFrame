@@ -57,8 +57,8 @@ struct PairView: View {
                     Section {
                         Button("Try a demo frame") {
                             let saved = library.addDemo()
-                            dismiss()
                             paired(saved)
+                            dismiss()
                         }
                     } footer: {
                         Text("No frame at hand? The demo frame lives inside the app, with a few sample pictures, so that you can try everything.")
@@ -77,6 +77,8 @@ struct PairView: View {
                 }
             }
         }
+        // while a frame is being paired, only Cancel closes this, so that the pairing is stopped with it
+        .interactiveDismissDisabled(chosen != nil)
         .onAppear { link.startScan() }
         .onDisappear { link.stopScan() }
     }
@@ -103,8 +105,8 @@ struct PairView: View {
                 library.save(saved, key: keys.key)
                 Setup.begin(saved.id)
                 // the connection stays: the frame's own screen, which opens now, carries on with it
-                dismiss()
                 paired(saved)
+                dismiss()
             } catch is CancellationError {
             } catch {
                 link.disconnect()

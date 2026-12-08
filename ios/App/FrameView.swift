@@ -5,18 +5,22 @@ import SwiftUI
 struct FrameView: View {
     @StateObject private var session: Session
     private let forgotten: () -> Void
+    private let pairAgain: () -> Void
 
     @State private var picked: [PhotosPickerItem] = []
     @State private var importing: [PhotosPickerItem]?
     @State private var showSettings = false
     @State private var settingUp = false
+    @State private var confirmForget = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var viewing: FramePhoto?
 
-    init(saved: SavedFrame, link: FrameLink, library: Library, forgotten: @escaping () -> Void) {
+    init(saved: SavedFrame, link: FrameLink, library: Library, forgotten: @escaping () -> Void,
+         pairAgain: @escaping () -> Void) {
         _session = StateObject(wrappedValue: Session(saved: saved, link: link, library: library))
         self.forgotten = forgotten
+        self.pairAgain = pairAgain
     }
 
     var body: some View {
@@ -30,8 +34,16 @@ struct FrameView: View {
                 } description: {
                     Text(reason)
                 } actions: {
-                    Button("Try again") { Task { await session.open() } }
-                        .buttonStyle(.borderedProminent)
+                    if session.unknownToFrame {
+                        // trying again cannot help: the frame was reset, or this phone was removed from it
+                        Button("Pair again") { pairAgain() }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Try again") { Task { await session.open() } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    // a frame that cannot be reached can still be dropped from the app
+                    Button("Forget this frame", role: .destructive) { confirmForget = true }
                 }
             case .ready:
                 photos
@@ -101,7 +113,22 @@ struct FrameView: View {
         }
         // a frame that was just paired is set up before anything else
         .onChange(of: session.state) { _, state in
-            if state == .ready, Setup.pending(session.saved.id) { settingUp = true }
+            guard state == .ready, Setup.pending(session.saved.id) else { return }
+            Task {
+                // this screen may only just have slid in; a sheet asked for in the middle of that can be lost
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                settingUp = true
+            }
+        }
+        .confirmationDialog("Forget this frame?", isPresented: $confirmForget, titleVisibility: .visible) {
+            Button("Forget", role: .destructive) {
+                Task {
+                    await session.forget()
+                    forgotten()
+                }
+            }
+        } message: {
+            Text("The app drops this frame. Nothing on the frame changes. To use it again, add it with button D.")
         }
         .alert("That did not work", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) {
             Button("OK", role: .cancel) {}
