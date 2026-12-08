@@ -81,36 +81,68 @@ final class CoreTests: XCTestCase {
     }
 
     func testPictureOfAPhotoFile() throws {
-        XCTAssertEqual(Picture.crc32(Data("123456789".utf8)), 0xCBF4_3926)
-        XCTAssertEqual(Picture.adler32([UInt8]("Wikipedia".utf8)), 0x11E6_0398)
         for hang in Hang.allCases {
             let inks = pattern(hang.width, hang.height)
             let frame = PhotoFile.frame(inks: inks, hang: hang)
             let file = try XCTUnwrap(PhotoFile.build(frame: frame, thumbnail: Data([0xFF, 0xD8])))
             XCTAssertEqual(PhotoFile.panel(of: file), frame)
-            // an independent reader, the system's, must see the photo upright in the colours of its inks
-            let png = try XCTUnwrap(Picture.png(frame: frame, hang: hang))
-            let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
-            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-            XCTAssertEqual(image.width, hang.width)
-            XCTAssertEqual(image.height, hang.height)
-            var rgba = [UInt8](repeating: 0, count: image.width * image.height * 4)
-            rgba.withUnsafeMutableBytes { buffer in
-                let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
-                                        bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-                context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            }
-            var index = 0
-            while index < inks.count {
-                let colour = Picture.colours[Int(inks[index])]
-                XCTAssertEqual(Int(rgba[index * 4]), Int(colour.0), accuracy: 2, "\(hang.rawValue) red at \(index)")
-                XCTAssertEqual(Int(rgba[index * 4 + 1]), Int(colour.1), accuracy: 2, "\(hang.rawValue) green at \(index)")
-                XCTAssertEqual(Int(rgba[index * 4 + 2]), Int(colour.2), accuracy: 2, "\(hang.rawValue) blue at \(index)")
-                index += 997
-            }
+            // upright again, ink for ink
+            let codes = try XCTUnwrap(Picture.codes(frame: frame, hang: hang))
+            XCTAssertEqual(codes, inks.map { Panel.codes[Int($0)] }, hang.rawValue)
         }
         XCTAssertNil(PhotoFile.panel(of: Data("junk".utf8)))
+        XCTAssertNil(Picture.codes(frame: [1, 2, 3], hang: .landscape))
+    }
+
+    func testPictureHasNoDots() throws {
+        let width = 40, height = 30
+        // one ink all over stays exactly that ink's colour, up to the edges
+        for (index, code) in Panel.codes.enumerated() {
+            let flat = Picture.smooth(codes: [UInt8](repeating: code, count: width * height), width: width, height: height)
+            let colour = Picture.colours[index]
+            for pixel in 0..<(width * height) {
+                XCTAssertEqual(Array(flat[(pixel * 4)..<(pixel * 4 + 4)]), [colour.0, colour.1, colour.2, 255])
+            }
+        }
+        // black and white dots in turn, the finest pattern a dither makes, become one even grey (away from the
+        // edges, where a dot has no neighbours on one side)
+        var dots = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width where (x + y) % 2 == 0 {
+                dots[y * width + x] = 1
+            }
+        }
+        let grey = Picture.smooth(codes: dots, width: width, height: height)
+        let white = Picture.colours[1]
+        for y in 3..<(height - 3) {
+            for x in 3..<(width - 3) {
+                let at = (y * width + x) * 4
+                XCTAssertEqual(Int(grey[at]), (Int(white.0) + 1) / 2, "red at \(x), \(y)")
+                XCTAssertEqual(Int(grey[at + 1]), (Int(white.1) + 1) / 2, "green at \(x), \(y)")
+                XCTAssertEqual(Int(grey[at + 2]), (Int(white.2) + 1) / 2, "blue at \(x), \(y)")
+            }
+        }
+        // a whole frame as a JPEG that the system's own reader opens, upright and in the ink's colour
+        let hang = Hang.portrait
+        let frame = PhotoFile.frame(inks: [UInt8](repeating: 2, count: hang.width * hang.height), hang: hang)
+        let jpeg = try XCTUnwrap(Picture.jpeg(frame: frame, hang: hang))
+        XCTAssertEqual([UInt8](jpeg.prefix(2)), [0xFF, 0xD8])
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(image.width, hang.width)
+        XCTAssertEqual(image.height, hang.height)
+        var rgba = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        rgba.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                    bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        let yellow = Picture.colours[2]
+        let middle = (image.height / 2 * image.width + image.width / 2) * 4
+        XCTAssertEqual(Int(rgba[middle]), Int(yellow.0), accuracy: 6)
+        XCTAssertEqual(Int(rgba[middle + 1]), Int(yellow.1), accuracy: 6)
+        XCTAssertEqual(Int(rgba[middle + 2]), Int(yellow.2), accuracy: 6)
     }
 
     func testFragments() {

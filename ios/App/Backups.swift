@@ -15,7 +15,7 @@ struct Backup: Identifiable {
 /// The backups, one folder per frame. They are kept in the app's own folder in iCloud Drive (iCloud Drive,
 /// inkyFrame, Backups), or, on an iPhone without iCloud Drive, in the app's Documents, which the Files app shows
 /// under On My iPhone, inkyFrame, Backups. A folder holds `backup.json` and `photos/<id>.ifp`, the files as the
-/// frame stores them, and `pictures/<id>.png`, the same photos as pictures any app can open.
+/// frame stores them, and `pictures/<id>.jpg`, the same photos as pictures any app can open.
 @MainActor
 enum Backups {
     /// The app's folder in iCloud Drive, once `locate` has found it.
@@ -92,7 +92,7 @@ enum Backups {
 
     /// The picture of a photo that any app can open.
     static func picture(_ id: String, in folder: URL) -> URL {
-        folder.appendingPathComponent("pictures", isDirectory: true).appendingPathComponent(id + ".png")
+        folder.appendingPathComponent("pictures", isDirectory: true).appendingPathComponent(id + ".jpg")
     }
 
     /// Whether the backup has this photo; one that iCloud keeps but has not downloaded to this iPhone counts.
@@ -120,7 +120,7 @@ enum Backups {
                                     "made": Int(Date().timeIntervalSince1970), "settings": settings, "photos": photos]
         try JSONSerialization.data(withJSONObject: about, options: [.prettyPrinted, .sortedKeys])
             .write(to: folder.appendingPathComponent("backup.json"), options: .atomic)
-        for (part, ending) in [("photos", ".ifp"), ("pictures", ".png")] {
+        for (part, ending) in [("photos", ".ifp"), ("pictures", ".jpg")] {
             let kept = Set(photos.flatMap { [$0 + ending, "." + $0 + ending + ".icloud"] })
             let inside = folder.appendingPathComponent(part, isDirectory: true)
             for name in (try? FileManager.default.contentsOfDirectory(atPath: inside.path)) ?? [] where !kept.contains(name) {

@@ -215,7 +215,7 @@ final class Session: ObservableObject {
         return UIImage(data: answer.blob)
     }
 
-    /// A photo at full size, the way the frame shows it in its six inks: from this phone's cache or the backup,
+    /// A photo at full size, the way the frame shows it, its dots run together: from this phone's cache or the backup,
     /// else fetched from the frame, which takes a while over Bluetooth. `progress` is told how far the fetch is.
     func picture(_ id: String, progress: @escaping (Double) -> Void) async -> UIImage? {
         let hang = settings.hang
@@ -228,11 +228,11 @@ final class Session: ObservableObject {
         guard let file = fetched, PhotoFile.id(of: file) == id else { return nil }
         let drawn = await Task.detached(priority: .userInitiated) { () -> Data? in
             guard let frame = PhotoFile.panel(of: file) else { return nil }
-            return Picture.png(frame: frame, hang: hang)
+            return Picture.jpeg(frame: frame, hang: hang)
         }.value
-        guard let png = drawn else { return nil }
-        Pictures.put(id, hang, png)
-        return UIImage(data: png)
+        guard let picture = drawn else { return nil }
+        Pictures.put(id, hang, picture)
+        return UIImage(data: picture)
     }
 
     // MARK: sending photos
@@ -420,8 +420,8 @@ final class Session: ObservableObject {
                 let from = Backups.file(id, in: folder), to = Backups.picture(id, in: folder)
                 await Task.detached(priority: .userInitiated) {
                     guard let file = try? Data(contentsOf: from), let frame = PhotoFile.panel(of: file),
-                          let png = Picture.png(frame: frame, hang: hang) else { return }
-                    try? png.write(to: to, options: .atomic)
+                          let picture = Picture.jpeg(frame: frame, hang: hang) else { return }
+                    try? picture.write(to: to, options: .atomic)
                 }.value
             }
             try Backups.finish(folder, frame: saved.id, name: settings.name, settings: settings.json, photos: all)

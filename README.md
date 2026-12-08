@@ -93,7 +93,8 @@ works on it, also in the simulator, except the frame's own Wi-Fi: photos always 
   Files app); only photos that are new since the last time are fetched. Restore
   from a backup puts the photos a frame is missing back on it, on the same frame or another one. The photos are
   kept the way the frame stores them, in its six inks, not as the originals: in `photos` as the files a frame
-  takes, and in `pictures` as PNG pictures that any app can open.
+  takes, and in `pictures` as JPEG pictures that any app can open. A picture shows the photo the way the frame
+  does at arm's length: the dots of the inks run together, so no grid of dots shows at any size.
 
 The frame has no clock of its own. It takes the time from the phone every time the app connects, and keeps it
 across a restart as well as a Pi without a clock chip can.

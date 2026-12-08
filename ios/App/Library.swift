@@ -84,7 +84,7 @@ enum Pictures {
     }()
 
     private static func place(_ id: String, _ hang: Hang) -> URL {
-        folder.appendingPathComponent(id + "-" + hang.rawValue + ".png")
+        folder.appendingPathComponent(id + "-" + hang.rawValue + ".jpg")
     }
 
     static func get(_ id: String, _ hang: Hang) -> UIImage? {

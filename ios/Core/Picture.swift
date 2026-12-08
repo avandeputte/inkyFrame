@@ -1,7 +1,10 @@
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
-/// A picture that any app can open, made from what a frame stores: the six inks as a PNG. Backups keep one beside
-/// each photo file.
+/// A picture that any app can open, made from what a frame stores. It shows a photo the way the frame does at
+/// arm's length: the dots of the six inks run together into shades. Backups keep one beside each photo file.
 enum Picture {
     /// The colour each ink is drawn in: between how the inks really look and the pure colours, like the app's
     /// own small pictures of a look.
@@ -13,89 +16,121 @@ enum Picture {
                 UInt8((pb * bright + sb * (1 - bright)).rounded()))
     }
 
-    /// The PNG of a panel frame (the 960,000 bytes inside a photo file), upright for a frame that hangs `hang`.
-    /// Four bits a pixel with a palette, so it is hardly larger than the photo file itself.
-    static func png(frame: [UInt8], hang: Hang) -> Data? {
+    /// How far each dot spreads into its neighbours, across and down. These weights cancel the finest pattern a
+    /// dither makes, two inks in turn, completely, so no grid of dots is left however the picture is scaled.
+    static let weights = [1, 6, 15, 20, 15, 6, 1]
+
+    /// The JPEG of a panel frame (the 960,000 bytes inside a photo file), upright for a frame that hangs `hang`.
+    static func jpeg(frame: [UInt8], hang: Hang) -> Data? {
+        guard let inks = codes(frame: frame, hang: hang) else { return nil }
+        let width = hang.width, height = hang.height
+        let rgba = smooth(codes: inks, width: width, height: height)
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: width * 4, space: space,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return out as Data
+    }
+
+    /// The ink code of every pixel of a panel frame, row by row, upright for a frame that hangs `hang`.
+    static func codes(frame: [UInt8], hang: Hang) -> [UInt8]? {
         guard frame.count == Panel.frameBytes else { return nil }
         let width = hang.width, height = hang.height
-        let line = width / 2 + 1  // a filter byte, then two pixels a byte
         let half = Panel.frameBytes / 2
         let run = Panel.height / 4  // bytes of one row in one half of the frame: 600 pixels
-        var rows = [UInt8](repeating: 0, count: line * height)
-        switch hang {
-        case .portrait:
-            // the frame is this picture already: 1600 rows, the left 600 pixels of each in the first half
-            for row in 0..<height {
-                let at = row * line + 1
-                for index in 0..<run {
-                    rows[at + index] = frame[row * run + index]
-                    rows[at + run + index] = frame[half + row * run + index]
+        var out = [UInt8](repeating: 0, count: width * height)
+        frame.withUnsafeBufferPointer { source in
+            out.withUnsafeMutableBufferPointer { codes in
+                // the frame is 1600 rows of 1200 pixels: the left 600 of every row, then the right 600 of every row
+                func code(_ row: Int, _ column: Int) -> UInt8 {
+                    let side = column / 600, inside = column % 600
+                    let byte = source[side * half + row * run + inside / 2]
+                    return inside % 2 == 0 ? byte >> 4 : byte & 0x0F
                 }
-            }
-        case .landscape:
-            // the frame is the picture turned a quarter clockwise: pixel (x, y) is in its row x, column 1199 - y
-            func ink(_ row: Int, _ column: Int) -> UInt8 {
-                let side = column / 600, inside = column % 600
-                let byte = frame[side * half + row * run + inside / 2]
-                return inside % 2 == 0 ? byte >> 4 : byte & 0x0F
-            }
-            for y in 0..<height {
-                let at = y * line + 1
-                var x = 0
-                while x < width {
-                    rows[at + x / 2] = ink(x, Panel.height - 1 - y) << 4 | ink(x + 1, Panel.height - 1 - y)
-                    x += 2
+                for y in 0..<height {
+                    for x in 0..<width {
+                        switch hang {
+                        // the frame is this picture already
+                        case .portrait: codes[y * width + x] = code(y, x)
+                        // the frame is the picture turned a quarter clockwise
+                        case .landscape: codes[y * width + x] = code(x, Panel.height - 1 - y)
+                        }
+                    }
                 }
             }
         }
-        guard let deflated = PhotoFile.deflate(rows) else { return nil }
-        // the palette is indexed by ink code, which is what the frame's nibbles are
-        var palette = [UInt8](repeating: 0, count: 7 * 3)
-        for (index, code) in Panel.codes.enumerated() {
-            palette[Int(code) * 3] = colours[index].0
-            palette[Int(code) * 3 + 1] = colours[index].1
-            palette[Int(code) * 3 + 2] = colours[index].2
-        }
-        var out = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-        out.append(chunk("IHDR", bigEndian(UInt32(width)) + bigEndian(UInt32(height)) + Data([4, 3, 0, 0, 0])))
-        out.append(chunk("PLTE", Data(palette)))
-        // a zlib stream: its two header bytes, the raw DEFLATE, the Adler-32 of what was deflated
-        out.append(chunk("IDAT", Data([0x78, 0x9C]) + deflated + bigEndian(adler32(rows))))
-        out.append(chunk("IEND", Data()))
         return out
     }
 
-    private static func chunk(_ type: String, _ body: Data) -> Data {
-        let typed = Data(type.utf8) + body
-        return bigEndian(UInt32(body.count)) + typed + bigEndian(crc32(typed))
-    }
-
-    private static func bigEndian(_ value: UInt32) -> Data {
-        withUnsafeBytes(of: value.bigEndian) { Data($0) }
-    }
-
-    private static let crcTable: [UInt32] = (0..<256).map { number in
-        var value = UInt32(number)
-        for _ in 0..<8 {
-            value = value & 1 != 0 ? 0xEDB8_8320 ^ (value >> 1) : value >> 1
+    /// The picture of `codes` (an ink code per pixel) with its dots run together: four bytes a pixel, red, green,
+    /// blue and 255. Whole-number arithmetic: every dot is spread by `weights` across, then down.
+    static func smooth(codes: [UInt8], width: Int, height: Int) -> [UInt8] {
+        precondition(codes.count == width * height)
+        // the colour of each ink code, which is what a frame's nibbles are
+        var table = [UInt8](repeating: 0, count: 8 * 3)
+        for (index, code) in Panel.codes.enumerated() {
+            table[Int(code) * 3] = colours[index].0
+            table[Int(code) * 3 + 1] = colours[index].1
+            table[Int(code) * 3 + 2] = colours[index].2
         }
-        return value
-    }
-
-    static func crc32(_ data: Data) -> UInt32 {
-        var value: UInt32 = 0xFFFF_FFFF
-        for byte in data {
-            value = crcTable[Int((value ^ UInt32(byte)) & 0xFF)] ^ (value >> 8)
+        let taps = weights.count, reach = weights.count / 2
+        let total = weights.reduce(0, +)  // 64, so both passes together divide by 4096
+        var across = [UInt16](repeating: 0, count: width * height * 3)
+        var rgba = [UInt8](repeating: 255, count: width * height * 4)
+        weights.withUnsafeBufferPointer { weight in
+            codes.withUnsafeBufferPointer { source in
+                table.withUnsafeBufferPointer { colour in
+                    across.withUnsafeMutableBufferPointer { out in
+                        for y in 0..<height {
+                            let row = y * width
+                            for x in 0..<width {
+                                var red = 0, green = 0, blue = 0
+                                for tap in 0..<taps {
+                                    let from = min(max(x + tap - reach, 0), width - 1)
+                                    let at = Int(source[row + from] & 7) * 3
+                                    red += weight[tap] * Int(colour[at])
+                                    green += weight[tap] * Int(colour[at + 1])
+                                    blue += weight[tap] * Int(colour[at + 2])
+                                }
+                                let to = (row + x) * 3
+                                out[to] = UInt16(red)
+                                out[to + 1] = UInt16(green)
+                                out[to + 2] = UInt16(blue)
+                            }
+                        }
+                    }
+                }
+            }
+            across.withUnsafeBufferPointer { source in
+                rgba.withUnsafeMutableBufferPointer { out in
+                    let round = total * total / 2
+                    for y in 0..<height {
+                        for x in 0..<width {
+                            var red = 0, green = 0, blue = 0
+                            for tap in 0..<taps {
+                                let from = min(max(y + tap - reach, 0), height - 1)
+                                let at = (from * width + x) * 3
+                                red += weight[tap] * Int(source[at])
+                                green += weight[tap] * Int(source[at + 1])
+                                blue += weight[tap] * Int(source[at + 2])
+                            }
+                            let to = (y * width + x) * 4
+                            out[to] = UInt8((red + round) / (total * total))
+                            out[to + 1] = UInt8((green + round) / (total * total))
+                            out[to + 2] = UInt8((blue + round) / (total * total))
+                        }
+                    }
+                }
+            }
         }
-        return value ^ 0xFFFF_FFFF
-    }
-
-    static func adler32(_ bytes: [UInt8]) -> UInt32 {
-        var low: UInt32 = 1, high: UInt32 = 0
-        for byte in bytes {
-            low = (low + UInt32(byte)) % 65521
-            high = (high + low) % 65521
-        }
-        return high << 16 | low
+        return rgba
     }
 }
