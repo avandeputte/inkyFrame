@@ -93,11 +93,11 @@ async def _run(args):
                 store.set({"paused": not store.settings["paused"]})
                 rotator.poke()
 
-        def forget():
-            log.info("button D held: every phone forgotten")
-            store.forget_phones()
+        def reset():
+            log.info("button D held ten seconds: every phone, photo and setting is gone")
+            service.reset()
 
-        buttons.watch(loop, pressed, service.open_pairing, forget)
+        buttons.watch(loop, pressed, service.open_pairing, reset)
     log.info("inkyFrame %s, frame %s, %d photos", __version__, store.state["id"], len(store.ids()))
     await rotator.run()
 

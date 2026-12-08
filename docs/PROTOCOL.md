@@ -134,4 +134,6 @@ The app joins it, sends or fetches, and says `hotspot_off` over Bluetooth. The f
 
 ## Buttons
 
-A next, B previous, C pause or resume, D held two seconds opens pairing, D held ten seconds forgets every phone.
+A next, B previous, C pause or resume, D held two seconds opens pairing, D held ten seconds resets the frame: every phone,
+every photo and the settings are gone (how it hangs and its id are kept). A frame without photos says on its panel
+what to do next: how to pair while no phone is paired, otherwise to add photos.

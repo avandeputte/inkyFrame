@@ -39,7 +39,7 @@ The frame shows "No photos yet" until the app sends some.
 | B | previous photo |
 | C | pause or resume |
 | D, held 2 seconds | lets one phone pair, for two minutes |
-| D, held 10 seconds | forgets every paired phone |
+| D, held 10 seconds | resets the frame: every paired phone, every photo and the settings are gone, and the panel says how to pair |
 
 Without the app, on the Pi itself:
 

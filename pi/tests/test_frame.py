@@ -19,6 +19,7 @@ from PIL import Image
 
 from inkyframe import panel as panels
 from inkyframe import photo
+from inkyframe.buttons import Hold
 from inkyframe.hotspot import Hotspot
 from inkyframe.rotator import Rotator
 from inkyframe.service import ENCRYPTED, FIRST, LAST, Service
@@ -401,6 +402,99 @@ def test_shuffle_shows_every_photo_once_a_round(tmp_path):
         showing = rotator._neighbour(showing, +1)
         seen.append(showing)
     assert sorted(seen) == [str(n) for n in range(1, 10)]
+
+
+def test_button_d_holds():
+    def run(edges, until):
+        """What D asks for, with (time, pressed) edges and a look every 100 ms as the button thread does."""
+        hold, asked, edges = Hold(), [], list(edges)
+        for tenth in range(int(until * 10) + 1):
+            now = tenth / 10
+            while edges and edges[0][0] <= now:
+                hold.edge(edges[0][1], edges[0][0])
+                edges.pop(0)
+            what = hold.tick(now)
+            if what:
+                asked.append(what if what == "pair" else "%s at %.1f" % (what, now))
+        assert not hold.watching
+        return asked
+
+    assert run([(0, True), (0.5, False)], 3) == []  # a press
+    assert run([(0, True), (2.5, False)], 5) == ["pair"]  # two seconds and let go
+    assert run([(0, True), (9.5, False)], 12) == ["pair"]  # not quite ten
+    assert run([(0, True), (12, False)], 14) == ["reset at 10.0"]  # without waiting for the release
+    # a finger that slips for an instant has not let go
+    assert run([(0, True), (4, False), (4.1, True), (12, False)], 14) == ["reset at 10.0"]
+    assert run([(0, True), (1.5, False), (1.6, True), (2.5, False)], 5) == ["pair"]
+    # two short presses are not one long one
+    assert run([(0, True), (1.2, False), (1.7, True), (2.9, False)], 5) == []
+
+
+def test_reset_leaves_a_new_frame(frame):
+    phone = Phone(frame)
+    phone.hello()
+    frame.open_pairing()
+    assert phone.pair()["ok"]
+    assert phone.upload(picture(3))["ok"] and phone.upload(picture(4))["ok"]
+    assert phone.ask("set", hang="portrait", name="Hall", interval=30, order="shuffle")["ok"]
+    store, ident = frame.store, frame.store.state["id"]
+    assert len(os.listdir(store.photos_dir)) == 2
+    frame.open_pairing()
+    frame.rotator.calls.clear()
+
+    frame.reset()
+    assert store.state["phones"] == [] and store.ids() == [] and os.listdir(store.photos_dir) == []
+    assert store.state["id"] == ident and store.state["showing"] is None
+    assert store.settings == {**store.settings, "hang": "portrait", "name": "inkyFrame", "interval": 60,
+                              "order": "sequence"}
+    assert not frame.pairing_open() and frame.rotator.calls == ["poke"]
+    assert phone.ask("status")["ok"] is False  # the phone it knew is a stranger now
+    again = Store(store.root)  # and it stays that way after a restart
+    assert again.state["phones"] == [] and again.ids() == [] and again.settings["hang"] == "portrait"
+    # pairing from the beginning works
+    fresh = Phone(frame)
+    fresh.hello()
+    frame.open_pairing()
+    assert fresh.pair()["ok"] and fresh.ask("status")["r"]["photos"] == 0
+
+
+def test_an_empty_frame_says_what_to_do(tmp_path, monkeypatch):
+    said = []
+    monkeypatch.setattr(panels, "notice", lambda lines, hang: said.append((lines[0], hang)) or bytes(8))
+
+    async def go():
+        store = Store(str(tmp_path))
+        rotator = Rotator(store, Panel())
+        task = asyncio.create_task(rotator.run())
+
+        async def settle():
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                if rotator._want is None and not rotator._wake.is_set():
+                    await asyncio.sleep(0.05)
+                    return
+
+        await settle()
+        assert said == [("Ready to pair", "landscape")]
+        rotator.poke()  # nothing changed: the panel is not drawn again
+        await settle()
+        assert len(said) == 1
+        store.add_phone("ab" * 8, "cd" * 32, "Test phone")
+        rotator.poke()
+        await settle()
+        assert said[-1] == ("No photos yet", "landscape")
+        ident = store.add(picture(5))[0]
+        rotator.poke()
+        await settle()
+        assert store.state["showing"] == ident
+        store.set({"hang": "portrait"})
+        store.reset()
+        rotator.poke()
+        await settle()
+        assert said[-1] == ("Ready to pair", "portrait") and len(said) == 3 and store.state["showing"] is None
+        task.cancel()
+
+    asyncio.run(go())
 
 
 def test_notice_is_a_valid_frame():

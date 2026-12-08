@@ -179,10 +179,23 @@ class Store:
             self.state["phones"] = [p for p in self.state["phones"] if p["kid"] != kid]
             self.save()
 
-    def forget_phones(self):
+    def reset(self):
+        """Back to how the frame was new: no phones, no photos, the settings as they come. How the frame hangs is
+        kept, because that is how it is fixed to the wall, and so is its id."""
         with self._lock:
+            hang = self.settings["hang"]
             self.state["phones"] = []
+            self.state["photos"] = []
+            self.state["queue"] = []
+            self.state["showing"] = None
+            self.state["changed"] = 0
+            self.state["settings"] = {} if hang == DEFAULTS["hang"] else {"hang": hang}
             self.save()
+            for name in os.listdir(self.photos_dir):
+                try:
+                    os.remove(os.path.join(self.photos_dir, name))
+                except OSError:
+                    pass
 
 
 def _is_quiet(value):

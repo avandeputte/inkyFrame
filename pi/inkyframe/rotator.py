@@ -17,7 +17,7 @@ class Rotator:
         self.panel = panel
         self._wake = asyncio.Event()
         self._want = None  # ("show", id) | ("step", +1 or -1) asked for by a phone or a button
-        self._on_panel = object()  # what the panel shows now: a photo id, "notice", or unknown after a start
+        self._on_panel = object()  # what the panel shows now: a photo id, a notice, or unknown after a start
 
     # asked for from outside
 
@@ -78,11 +78,18 @@ class Rotator:
             target = self._neighbour(showing, +1)
 
         if target is None:
-            if self._on_panel != "notice":
-                hang = self.store.settings["hang"]
-                await self._draw(panels.notice(["No photos yet", "Open the inkyFrame app on your iPhone",
-                                                "and hold button D to pair"], hang))
-                self._on_panel = "notice"
+            # no photos: the panel says what to do next, which depends on whether a phone is paired
+            hang = self.store.settings["hang"]
+            if self.store.state["phones"]:
+                lines = ["No photos yet", "Add photos in the inkyFrame app", "on your iPhone"]
+            else:
+                # no line wider than the short side of the panel (1200 dots)
+                lines = ["Ready to pair", "Open the inkyFrame app on your iPhone,",
+                         "tap Add a frame, then hold button D", "on this frame for two seconds."]
+            notice = ("notice", lines[0], hang)
+            if self._on_panel != notice:
+                await self._draw(panels.notice(lines, hang))
+                self._on_panel = notice
                 self.store.state["showing"] = None
                 self.store.save()
         elif target != self._on_panel:

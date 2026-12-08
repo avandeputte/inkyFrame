@@ -59,6 +59,17 @@ class Service:
     def pairing_open(self):
         return time.monotonic() < self.pairing_until
 
+    def reset(self):
+        """Button D held ten seconds: the frame as it was new, and the panel says how to pair."""
+        self.pairing_until = 0.0
+        self.session = secrets.token_hex(8)
+        self.last_n = {}
+        self._upload = None
+        if self.hotspot is not None:
+            self.hotspot.stop()
+        self.store.reset()
+        self.rotator.poke()
+
     # bytes from the phone
 
     def on_rx(self, data):
@@ -176,6 +187,7 @@ class Service:
         self.store.add_phone(kid, key.hex(), args.get("name") or "iPhone")
         self.pairing_until = 0.0
         log.info("paired with %s", args.get("name"))
+        self.rotator.poke()  # a frame without photos no longer has to say how to pair
         public = mine.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         return {"pub": base64.b64encode(public).decode("ascii"), "kid": kid}
 
@@ -302,4 +314,5 @@ class Service:
 
     def _do_unpair(self, args, kid):
         self.store.remove_phone(kid)
+        self.rotator.poke()
         return {}
