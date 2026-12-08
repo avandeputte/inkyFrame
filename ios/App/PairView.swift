@@ -102,7 +102,7 @@ struct PairView: View {
                                        kid: keys.kid.map { String(format: "%02x", $0) }.joined())
                 library.save(saved, key: keys.key)
                 Setup.begin(saved.id)
-                link.disconnect()
+                // the connection stays: the frame's own screen, which opens now, carries on with it
                 dismiss()
                 paired(saved)
             } catch is CancellationError {

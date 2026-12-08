@@ -48,6 +48,8 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var central: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var peripheral: CBPeripheral?
+    /// A frame this phone has hung up on, until Core Bluetooth says the connection is really gone.
+    private var closing: CBPeripheral?
     private var rx: CBCharacteristic?
     private var tx: CBCharacteristic?
     private var dataPipe: CBCharacteristic?
@@ -93,6 +95,14 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     /// Connects to a frame seen in a scan or remembered from before, and says hello.
     func connect(to id: UUID, key: SymmetricKey? = nil, kid: Data = Data()) async throws -> Hello {
+        if connected, demo == nil, peripheral?.identifier == id, rx != nil {
+            // still connected to this very frame, as it is right after pairing: carry on with that connection
+            if let key {
+                self.key = key
+                self.kid = kid
+            }
+            return try await hello()
+        }
         disconnect()
         if id == DemoFrame.peripheral {
             demo = DemoFrame()
@@ -100,6 +110,12 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             return try await hello()
         }
         try await waitForBluetooth()
+        // A connection that was only just hung up on is not gone yet. Its end, arriving late, would otherwise be
+        // taken for the end of the connection that is about to be made.
+        for _ in 0..<60 where closing != nil {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        closing = nil
         var target = peripherals[id] ?? central.retrievePeripherals(withIdentifiers: [id]).first
         if target == nil {
             // not remembered by the system: look for it for a few seconds
@@ -129,7 +145,10 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     }
 
     func disconnect() {
-        if let peripheral { central.cancelPeripheralConnection(peripheral) }
+        if let peripheral {
+            if central.state == .poweredOn, peripheral.state != .disconnected { closing = peripheral }
+            central.cancelPeripheralConnection(peripheral)
+        }
         dropped()
     }
 
@@ -341,6 +360,7 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
                 if wantScan { central.scanForPeripherals(withServices: [Self.service]) }
             } else if demo == nil {
                 // the frame inside the app needs no Bluetooth
+                closing = nil
                 dropped()
             }
         }
@@ -363,6 +383,10 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
+            if peripheral === closing {
+                closing = nil
+                return
+            }
             guard peripheral === self.peripheral else { return }
             dropped()
         }
@@ -370,6 +394,11 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
+            if peripheral === closing {
+                // the end of a connection this phone hung up on itself: nothing that is in use now
+                closing = nil
+                return
+            }
             guard peripheral === self.peripheral else { return }
             dropped()
         }
