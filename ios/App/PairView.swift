@@ -53,6 +53,17 @@ struct PairView: View {
                         Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     }
                 }
+                if chosen == nil, !library.frames.contains(where: { $0.id == DemoFrame.id }) {
+                    Section {
+                        Button("Try a demo frame") {
+                            let saved = library.addDemo()
+                            dismiss()
+                            paired(saved)
+                        }
+                    } footer: {
+                        Text("No frame at hand? The demo frame lives inside the app, with a few sample pictures, so that you can try everything.")
+                    }
+                }
             }
             .navigationTitle("Add a frame")
             .navigationBarTitleDisplayMode(.inline)

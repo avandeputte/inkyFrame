@@ -17,6 +17,9 @@ struct RestyleView: View {
     @State private var working = false
     @State private var problem: String?
     @State private var source: Data?
+    /// Whether the person has agreed to photos going to Google; asked before the first one is sent.
+    @AppStorage(Gemini.agreed) private var agreed = false
+    @State private var asking = false
 
     private var look: Look { Look.with(id: chosen, among: mine) }
     private var words: String { Look.opening + look.words.trimmingCharacters(in: .whitespacesAndNewlines) + Look.ending }
@@ -69,7 +72,11 @@ struct RestyleView: View {
                 if !key.isEmpty {
                     Section {
                         Button {
-                            ask()
+                            if agreed {
+                                ask()
+                            } else {
+                                asking = true
+                            }
                         } label: {
                             HStack {
                                 Label(working ? "Redrawing…" : "Redraw", systemImage: "paintbrush.pointed")
@@ -83,7 +90,7 @@ struct RestyleView: View {
                     } header: {
                         Text("Google Gemini, with your own key")
                     } footer: {
-                        Text("Sends the cropped photo and the look to Google, billed to your key. It can take a minute.")
+                        Text("Sends the cropped photo and the look to Google, billed to your key. It can take a minute. [Privacy policy](https://github.com/avandeputte/inkyFrame/blob/main/docs/PRIVACY.md)")
                     }
                 }
                 Section {
@@ -132,6 +139,15 @@ struct RestyleView: View {
         .onAppear {
             // a look that is gone, such as one that was deleted, gives way to the first one
             if look.id != chosen { chosen = look.id }
+        }
+        .alert("Send this photo to Google?", isPresented: $asking) {
+            Button("Send to Google") {
+                agreed = true
+                ask()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("To redraw a photo, inkyFrame sends the cropped photo and the description of the look to Google's Gemini service, with your own API key. Google handles them under its own terms and privacy policy. Nothing is sent to the makers of inkyFrame. You are asked this once; removing the key in the settings takes your agreement back.")
         }
         .sheet(item: $editing) { look in
             LookEditor(look: look, known: mine.contains { $0.id == look.id }, keep: keep) { remove(look) }
@@ -278,6 +294,8 @@ private struct FrameShape: ViewModifier {
 /// Google's image model, asked directly with the person's own key.
 enum Gemini {
     static let account = "gemini"
+    /// Where the person's agreement to send photos to Google is kept (UserDefaults).
+    static let agreed = "gemini.agreed"
     static let model = "gemini-nano-banana-2.1"
 
     struct Failure: LocalizedError {

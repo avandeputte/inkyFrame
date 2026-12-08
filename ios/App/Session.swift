@@ -215,6 +215,26 @@ final class Session: ObservableObject {
         return UIImage(data: answer.blob)
     }
 
+    /// A photo at full size, the way the frame shows it in its six inks: from this phone's cache or the backup,
+    /// else fetched from the frame, which takes a while over Bluetooth. `progress` is told how far the fetch is.
+    func picture(_ id: String, progress: @escaping (Double) -> Void) async -> UIImage? {
+        let hang = settings.hang
+        if let image = Pictures.get(id, hang) { return image }
+        if let backup, let image = UIImage(contentsOfFile: Backups.picture(id, in: backup.folder).path) { return image }
+        guard state == .ready, sending == nil else { return nil }
+        let fetched = try? await link.fetch(photo: id, progress: { got, size in
+            progress(Double(got) / Double(max(size, 1)))
+        })
+        guard let file = fetched, PhotoFile.id(of: file) == id else { return nil }
+        let drawn = await Task.detached(priority: .userInitiated) { () -> Data? in
+            guard let frame = PhotoFile.panel(of: file) else { return nil }
+            return Picture.png(frame: frame, hang: hang)
+        }.value
+        guard let png = drawn else { return nil }
+        Pictures.put(id, hang, png)
+        return UIImage(data: png)
+    }
+
     // MARK: sending photos
 
     func send(_ items: [Prepared]) async {

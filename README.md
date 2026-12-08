@@ -73,12 +73,18 @@ Run it on an iPhone (the simulator has no Bluetooth). Tap Add a frame, pick the 
 for two seconds when the app asks. The first time, the app then asks for the frame's name, how it hangs, how often
 the photo changes and its quiet hours. After that the app connects by itself.
 
+Without a frame, Try a demo frame opens a frame that lives inside the app, with six sample pictures. Everything
+works on it, also in the simulator, except the frame's own Wi-Fi: photos always take the short way.
+
 - The plus button picks photos. Each is cropped to the frame's shape; tap one to move and zoom it, and to see it as
   the six inks will make it.
 - A photo can be given a look: Pop dots or Red and blue are made in the app. Redraw as an illustration (comic,
   cartoon, poster, pop art, neon and more) asks Google Gemini, once you have pasted an API key of your own into the
   settings, or Apple's Image Playground. You can add looks of your own, each with a name and your description of
   the style. Only then does a photo leave the phone, and only to the one you tap.
+- Tap a photo on the frame to see it large, the way the frame shows it in its six inks, and to show it on the
+  frame now or delete it from the frame. The large picture is read back from the frame the first time, which takes
+  a while over Bluetooth; a photo that is in the backup shows at once.
 - Up to five photos go over Bluetooth, a few seconds each. Six or more go over the frame's own Wi-Fi: iOS asks once
   whether the app may join the network `inkyFrame-xxxx`, and the phone returns to its usual network afterwards.
 - Settings: name, how often the photo changes, shuffle, quiet hours, how the frame hangs.
@@ -92,6 +98,8 @@ the photo changes and its quiet hours. After that the app connects by itself.
 The frame has no clock of its own. It takes the time from the phone every time the app connects, and keeps it
 across a restart as well as a Pi without a clock chip can.
 
+The app's privacy policy is [docs/PRIVACY.md](docs/PRIVACY.md).
+
 ## How it is kept private
 
 - Bluetooth requests are encrypted and signed with a key the phone and the frame agree on while pairing (X25519,
@@ -99,8 +107,8 @@ across a restart as well as a Pi without a clock chip can.
 - Photo bytes sent to the frame over Bluetooth are not encrypted, only checked against a hash sent in an encrypted
   request. Photos read back over Bluetooth for a backup are encrypted.
 - Photos stay on the phone and the frame, with two exceptions, both your own choice. A photo you choose to redraw as
-  an illustration goes, cropped, to Google Gemini (under your own key and Google's terms for it) or to Apple's
-  Image Playground, whichever you tap. A backup of the frame, if you make one, is kept in your own iCloud Drive.
+  an illustration goes, cropped, to Google Gemini (under your own key and Google's terms for it; the app asks you to
+  agree before the first one) or to Apple's Image Playground, whichever you tap. A backup of the frame, if you make one, is kept in your own iCloud Drive.
 - The frame's Wi-Fi network is open, to keep joining simple, and is only up for the minutes a batch takes. It routes
   nowhere, and an upload or a download needs a one-time token that only travels over the encrypted Bluetooth
   channel. Photos sent or fetched over it are not encrypted on the air.

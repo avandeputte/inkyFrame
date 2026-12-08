@@ -77,13 +77,14 @@ struct SettingsView: View {
                         LabeledContent("Gemini API key", value: "Saved")
                         Button("Remove the key from this iPhone", role: .destructive) {
                             Secrets.write(Gemini.account, nil)
+                            UserDefaults.standard.removeObject(forKey: Gemini.agreed)
                             geminiKey = ""
                         }
                     }
                 } header: {
                     Text("Redraw with Google Gemini")
                 } footer: {
-                    Text("With a key of your own, a photo can be redrawn as an illustration by Google Gemini, billed to your key. The key stays in this iPhone's keychain, not on the frame, and is saved as soon as you tap Save key. Get one at aistudio.google.com.")
+                    Text("With a key of your own, a photo can be redrawn as an illustration by Google Gemini, billed to your key. The key stays in this iPhone's keychain, not on the frame, and is saved as soon as you tap Save key. Get one at aistudio.google.com. Before the first photo is sent to Google you are asked to agree.")
                 }
                 Section {
                     if let backup = session.backup {
@@ -111,6 +112,10 @@ struct SettingsView: View {
                         LabeledContent("Photos", value: "\(status.photos)")
                         LabeledContent("Free space", value: ByteCountFormatter.string(fromByteCount: Int64(status.free), countStyle: .file))
                     }
+                }
+                Section {
+                    Link("Privacy policy", destination: AboutView.privacy)
+                    Link("Help and contact", destination: AboutView.support)
                 }
                 Section {
                     Button("Forget this frame", role: .destructive) { confirmForget = true }

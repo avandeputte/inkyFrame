@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds inkyFrame for iPhone and iPad and uploads it to TestFlight.
+# Builds inkyFrame for iPhone and uploads it to TestFlight.
 # Signs in with Xcode's own account (Xcode › Settings › Accounts), or with an App Store Connect API key when
 # ASC_KEY_ID and ASC_ISSUER_ID are set (key file at ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8, never in
 # this repo). The app (bundle id net.iothing.inkyframe) must exist in App Store Connect. The build number is the time

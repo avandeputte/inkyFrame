@@ -20,6 +20,7 @@ struct FramesView: View {
     @EnvironmentObject private var library: Library
     @State private var path: [SavedFrame] = []
     @State private var pairing = false
+    @State private var about = false
     @State private var opened = false
 
     var body: some View {
@@ -29,10 +30,11 @@ struct FramesView: View {
                     ContentUnavailableView {
                         Label("No frame yet", systemImage: "photo.artframe")
                     } description: {
-                        Text("Pair this iPhone with your inkyFrame over Bluetooth.")
+                        Text("Pair this iPhone with your inkyFrame over Bluetooth. No frame at hand? The demo frame lives inside the app, with a few sample pictures.")
                     } actions: {
                         Button("Add a frame") { pairing = true }
                             .buttonStyle(.borderedProminent)
+                        Button("Try a demo frame") { path = [library.addDemo()] }
                     }
                 } else {
                     List(library.frames) { frame in
@@ -44,6 +46,13 @@ struct FramesView: View {
             }
             .navigationTitle("inkyFrame")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        about = true
+                    } label: {
+                        Label("About", systemImage: "info.circle")
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         pairing = true
@@ -60,6 +69,9 @@ struct FramesView: View {
             PairView { frame in
                 path = [frame]
             }
+        }
+        .sheet(isPresented: $about) {
+            AboutView()
         }
         .onAppear {
             if !opened, library.frames.count == 1 {

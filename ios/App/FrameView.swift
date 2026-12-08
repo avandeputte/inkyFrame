@@ -12,6 +12,7 @@ struct FrameView: View {
     @State private var settingUp = false
     @State private var selecting = false
     @State private var selected: Set<String> = []
+    @State private var viewing: FramePhoto?
 
     init(saved: SavedFrame, link: FrameLink, library: Library, forgotten: @escaping () -> Void) {
         _session = StateObject(wrappedValue: Session(saved: saved, link: link, library: library))
@@ -86,6 +87,9 @@ struct FrameView: View {
                 Task { await session.send(prepared) }
             }
         }
+        .fullScreenCover(item: $viewing) { photo in
+            PhotoView(photo: photo, session: session)
+        }
         .sheet(isPresented: $showSettings) {
             SettingsView(session: session, forgotten: forgotten)
         }
@@ -147,6 +151,9 @@ struct FrameView: View {
                     .frame(maxHeight: 260)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .shadow(radius: 3)
+                    .onTapGesture {
+                        viewing = session.photos.first { $0.id == showing }
+                    }
             }
             Text(caption).font(.footnote).foregroundStyle(.secondary)
             HStack(spacing: 28) {
@@ -200,23 +207,15 @@ struct FrameView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                guard selecting else { return }
+                // a tap opens the photo; while selecting, it ticks it
+                guard selecting else {
+                    viewing = photo
+                    return
+                }
                 if selected.contains(photo.id) {
                     selected.remove(photo.id)
                 } else {
                     selected.insert(photo.id)
-                }
-            }
-            .contextMenu {
-                Button {
-                    session.show(photo.id)
-                } label: {
-                    Label("Show now", systemImage: "eye")
-                }
-                Button(role: .destructive) {
-                    session.delete([photo.id])
-                } label: {
-                    Label("Delete from the frame", systemImage: "trash")
                 }
             }
     }

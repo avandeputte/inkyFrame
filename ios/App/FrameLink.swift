@@ -52,6 +52,9 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     private var tx: CBCharacteristic?
     private var dataPipe: CBCharacteristic?
 
+    /// The frame inside the app, while that is the one connected to. It takes the place of everything Bluetooth.
+    private var demo: DemoFrame?
+
     private var key: SymmetricKey?
     private var kid = Data()
     private var session = ""
@@ -91,6 +94,11 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     /// Connects to a frame seen in a scan or remembered from before, and says hello.
     func connect(to id: UUID, key: SymmetricKey? = nil, kid: Data = Data()) async throws -> Hello {
         disconnect()
+        if id == DemoFrame.peripheral {
+            demo = DemoFrame()
+            connected = true
+            return try await hello()
+        }
         try await waitForBluetooth()
         var target = peripherals[id] ?? central.retrievePeripherals(withIdentifiers: [id]).first
         if target == nil {
@@ -135,6 +143,9 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     // MARK: the exchange
 
     func hello() async throws -> Hello {
+        if demo != nil {
+            return Hello(frameID: DemoFrame.id, name: DemoFrame.name, hardware: "demo", version: "", pairing: false)
+        }
         guard let peripheral else { throw FrameError(code: "disconnected") }
         let mtu = peripheral.maximumWriteValueLength(for: .withoutResponse)
         let answer = try await exchange("hello", ["mtu": mtu], encrypted: false).json
@@ -163,6 +174,11 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
     /// One encrypted request. Says hello again once if the frame calls the session stale.
     @discardableResult
     func ask(_ command: String, _ args: [String: Any] = [:]) async throws -> (json: [String: Any], blob: Data) {
+        if let demo {
+            // a moment, as a frame takes one
+            try await Task.sleep(nanoseconds: 80_000_000)
+            return try demo.answer(command, args)
+        }
         do {
             return try await exchange(command, args, encrypted: true)
         } catch let error as FrameError where error.code == "stale" {
@@ -173,6 +189,13 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     /// Sends a photo file over Bluetooth. Returns the photo's id.
     func send(photo file: Data, progress: @escaping (Int) -> Void) async throws -> String {
+        if let demo {
+            for part in 1...8 {
+                try await Task.sleep(nanoseconds: 150_000_000)
+                progress(file.count * part / 8)
+            }
+            return try demo.put(file)
+        }
         let begin = try await ask("put_begin", ["size": file.count, "sha": PhotoFile.sha256(file)]).json
         if begin["have"] as? Bool == true { return begin["id"] as? String ?? "" }
         guard let peripheral, let dataPipe else { throw FrameError(code: "disconnected") }
@@ -199,6 +222,8 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
         var file = Data()
         var size = 1
         while file.count < size {
+            // whoever asked may have gone, such as a photo that was closed before it had come whole
+            try Task.checkCancellation()
             let answer = try await ask("get", ["id": id, "at": file.count])
             size = answer.json["size"] as? Int ?? 0
             guard !answer.blob.isEmpty, size <= PhotoFile.fileMax, file.count + answer.blob.count <= size else {
@@ -285,6 +310,7 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
 
     private func dropped() {
         connected = false
+        demo = nil
         peripheral = nil
         rx = nil
         tx = nil
@@ -313,7 +339,8 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             }
             if central.state == .poweredOn {
                 if wantScan { central.scanForPeripherals(withServices: [Self.service]) }
-            } else {
+            } else if demo == nil {
+                // the frame inside the app needs no Bluetooth
                 dropped()
             }
         }

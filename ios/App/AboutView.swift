@@ -1,0 +1,38 @@
+import SwiftUI
+
+/// What the app is, and where its privacy policy and help are.
+struct AboutView: View {
+    static let privacy = URL(string: "https://github.com/avandeputte/inkyFrame/blob/main/docs/PRIVACY.md")!
+    static let support = URL(string: "https://github.com/avandeputte/inkyFrame/issues")!
+    static let build = URL(string: "https://github.com/avandeputte/inkyFrame#readme")!
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Version", value: version)
+                } footer: {
+                    Text("inkyFrame puts photos on a photo frame you build yourself, an e-paper panel on a small computer, over Bluetooth. Your photos go from this iPhone to your frame and nowhere else: there is no account and no server.")
+                }
+                Section {
+                    Link("Build your own frame", destination: Self.build)
+                    Link("Privacy policy", destination: Self.privacy)
+                    Link("Help and contact", destination: Self.support)
+                }
+            }
+            .navigationTitle("About inkyFrame")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
