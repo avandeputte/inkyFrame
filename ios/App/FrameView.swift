@@ -12,6 +12,10 @@ struct FrameView: View {
     @State private var showSettings = false
     @State private var settingUp = false
     @State private var confirmForget = false
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    /// An iPad, or a wide window on one: larger pictures than on an iPhone.
+    private var roomy: Bool { widthClass == .regular }
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var viewing: FramePhoto?
@@ -158,7 +162,7 @@ struct FrameView: View {
                         .padding(.top, 40)
                 } else {
                     Text("\(session.photos.count) photos").font(.headline)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: roomy ? 150 : 104), spacing: 6)], spacing: 6) {
                         ForEach(session.photos) { photo in
                             cell(photo)
                         }
@@ -175,7 +179,7 @@ struct FrameView: View {
             if let showing = session.status?.showing {
                 Thumbnail(id: showing, session: session)
                     .aspectRatio(ratio, contentMode: .fit)
-                    .frame(maxHeight: 260)
+                    .frame(maxHeight: roomy ? 400 : 260)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .shadow(radius: 3)
                     .onTapGesture {

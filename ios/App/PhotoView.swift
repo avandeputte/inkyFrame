@@ -62,7 +62,10 @@ struct PhotoView: View {
                     .buttonStyle(.bordered)
                     .disabled(session.sending != nil)
                 }
+                // on an iPad the two buttons stay together in the middle
+                .frame(maxWidth: 560)
             }
+            .frame(maxWidth: .infinity)
             .padding()
             .background(.bar)
         }

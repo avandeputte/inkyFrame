@@ -91,7 +91,7 @@ final class Session: ObservableObject {
 
     /// What a backup or a restore says when the frame's own Wi-Fi could not be used. They never go over Bluetooth,
     /// where a photo takes minutes.
-    static let noWiFi = "The iPhone could not use the frame's own Wi-Fi, and a backup or a restore only goes over that network. When iOS asks to join the frame's network, choose Join, and keep the iPhone close to the frame."
+    static let noWiFi = "The \(Device.name) could not use the frame's own Wi-Fi, and a backup or a restore only goes over that network. When iOS asks to join the frame's network, choose Join, and keep the \(Device.name) close to the frame."
 
     let saved: SavedFrame
     private let link: FrameLink

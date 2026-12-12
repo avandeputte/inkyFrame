@@ -1,9 +1,9 @@
 # inkyFrame privacy policy
 
-Last changed: 8 December 2026
+Last changed: 12 December 2026
 
-inkyFrame is an iPhone app that puts photos on a photo frame you build yourself. This page says what happens to
-your data when you use it.
+inkyFrame is an app for iPhone and iPad that puts photos on a photo frame you build yourself. This page says what
+happens to your data when you use it. Where it says iPhone, the same holds for an iPad.
 
 ## The short version
 

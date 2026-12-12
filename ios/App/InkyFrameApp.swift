@@ -32,7 +32,7 @@ struct FramesView: View {
                     ContentUnavailableView {
                         Label("No frame yet", systemImage: "photo.artframe")
                     } description: {
-                        Text("Pair this iPhone with your inkyFrame over Bluetooth. No frame at hand? The demo frame lives inside the app, with a few sample pictures.")
+                        Text("Pair this \(Device.name) with your inkyFrame over Bluetooth. No frame at hand? The demo frame lives inside the app, with a few sample pictures.")
                     } actions: {
                         Button("Add a frame") { pairing = true }
                             .buttonStyle(.borderedProminent)

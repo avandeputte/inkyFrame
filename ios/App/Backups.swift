@@ -35,7 +35,7 @@ enum Backups {
     /// Where a person finds the backups, in words.
     static var place: String {
         inCloud ? "iCloud Drive, in the inkyFrame folder, under Backups"
-                : "the Files app, under On My iPhone, inkyFrame, Backups, because iCloud Drive is not on for this iPhone"
+                : "the Files app, under On My \(Device.name), inkyFrame, Backups, because iCloud Drive is not on for this \(Device.name)"
     }
 
     /// Finds the app's folder in iCloud Drive, which can take a moment the first time, and moves backups that

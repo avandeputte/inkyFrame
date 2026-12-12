@@ -67,7 +67,7 @@ struct RestyleView: View {
                 } header: {
                     Text("Your own looks")
                 } footer: {
-                    Text("Describe a style in your own words and give it a name. Your looks are kept on this iPhone.")
+                    Text("Describe a style in your own words and give it a name. Your looks are kept on this \(Device.name).")
                 }
                 if !key.isEmpty {
                     Section {
@@ -271,7 +271,7 @@ private struct PlaygroundButton: View {
                                   onCompletion: done, onCancellation: {})
             .modifier(FrameShape(hang: hang))
         } else {
-            Text("Image Playground is not available or not switched on for this iPhone.").foregroundStyle(.secondary)
+            Text("Image Playground is not available or not switched on for this \(Device.name).").foregroundStyle(.secondary)
         }
     }
 }

@@ -1,4 +1,4 @@
-# inkyFrame: the iPhone app that feeds a frame over Bluetooth.
+# inkyFrame: the iPhone and iPad app that feeds a frame.
 # The Xcode project is generated from this file:  brew install xcodegen && xcodegen
 name: inkyFrame
 
@@ -13,9 +13,9 @@ settings:
     DEVELOPMENT_TEAM: 69M2JRAT8P
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.1"
+    MARKETING_VERSION: "1.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    TARGETED_DEVICE_FAMILY: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 targets:
@@ -30,8 +30,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: net.iothing.inkyframe
         PRODUCT_NAME: inkyFrame
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        # iPhone only; it has to be said on the target, where XcodeGen's own default is iPhone and iPad
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad
+        TARGETED_DEVICE_FAMILY: "1,2"
     info:
       path: App/Info.plist
       properties:
@@ -44,8 +44,14 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        # an iPhone is held upright; an iPad any way, as Apple asks of every iPad app
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # without iCloud Drive, backups are kept in Documents; this shows them in the Files app (On My iPhone, inkyFrame)
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
@@ -56,7 +62,7 @@ targets:
             NSUbiquitousContainerName: inkyFrame
             NSUbiquitousContainerSupportedFolderLevels: Any
         NSBluetoothAlwaysUsageDescription: inkyFrame talks to your photo frame over Bluetooth.
-        NSLocalNetworkUsageDescription: For many photos at once, inkyFrame sends them over the frame's own Wi-Fi network.
+        NSLocalNetworkUsageDescription: inkyFrame sends photos over the frame's own Wi-Fi network.
         # the frame's hotspot serves plain http on its own address
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

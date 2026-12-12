@@ -1,13 +1,13 @@
 # inkyFrame
 
-A photo frame on a Pimoroni Inky Impression 13.3 (1600 x 1200, six inks) that never joins a network. An iPhone app
-talks to it over Bluetooth. To send photos, the app asks the frame to switch on its own Wi-Fi network for as long
+A photo frame on a Pimoroni Inky Impression 13.3 (1600 x 1200, six inks) that never joins a network. An app for iPhone
+and iPad talks to it over Bluetooth. To send photos, the app asks the frame to switch on its own Wi-Fi network for as long
 as that takes, sends over that, and the network goes off again.
 
 | folder | what |
 |---|---|
 | `pi/` | the frame's software for a Raspberry Pi (Python) |
-| `ios/` | the iPhone app (SwiftUI) |
+| `ios/` | the iPhone and iPad app (SwiftUI) |
 | `docs/PROTOCOL.md` | the photo file and the Bluetooth and hotspot protocol both sides follow |
 
 The app does all the picture work: it crops each photo to the frame's shape, dithers it to the six inks, turns it
@@ -61,7 +61,7 @@ venv/bin/python -m inkyframe --data /tmp/frame add some.jpg
 venv/bin/python -m inkyframe --data /tmp/frame --simulate /tmp/frame/panel.png --no-bluetooth
 ```
 
-## The iPhone app
+## The iPhone and iPad app
 
 ```sh
 cd ios
@@ -69,7 +69,7 @@ brew install xcodegen && xcodegen
 open inkyFrame.xcodeproj
 ```
 
-Run it on an iPhone (the simulator has no Bluetooth). Tap Add a frame, pick the frame, hold button D on the frame
+Run it on an iPhone or an iPad (the simulator has no Bluetooth). Tap Add a frame, pick the frame, hold button D on the frame
 for two seconds when the app asks. The first time, the app then asks for the frame's name, how it hangs, how often
 the photo changes and its quiet hours. After that the app connects by itself.
 

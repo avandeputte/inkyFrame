@@ -75,7 +75,7 @@ struct SettingsView: View {
                         .disabled(enteredKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } else {
                         LabeledContent("Gemini API key", value: "Saved")
-                        Button("Remove the key from this iPhone", role: .destructive) {
+                        Button("Remove the key from this \(Device.name)", role: .destructive) {
                             Secrets.write(Gemini.account, nil)
                             UserDefaults.standard.removeObject(forKey: Gemini.agreed)
                             geminiKey = ""
@@ -84,7 +84,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Redraw with Google Gemini")
                 } footer: {
-                    Text("With a key of your own, a photo can be redrawn as an illustration by Google Gemini, billed to your key. The key stays in this iPhone's keychain, not on the frame, and is saved as soon as you tap Save key. Get one at aistudio.google.com. Before the first photo is sent to Google you are asked to agree.")
+                    Text("With a key of your own, a photo can be redrawn as an illustration by Google Gemini, billed to your key. The key stays in this \(Device.name)'s keychain, not on the frame, and is saved as soon as you tap Save key. Get one at aistudio.google.com. Before the first photo is sent to Google you are asked to agree.")
                 }
                 Section {
                     if let backup = session.backup {

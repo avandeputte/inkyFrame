@@ -18,7 +18,7 @@ struct AboutView: View {
                 Section {
                     LabeledContent("Version", value: version)
                 } footer: {
-                    Text("inkyFrame puts photos on a photo frame you build yourself, an e-paper panel on a small computer, over Bluetooth. Your photos go from this iPhone to your frame and nowhere else: there is no account and no server.")
+                    Text("inkyFrame puts photos on a photo frame you build yourself, an e-paper panel on a small computer, over Bluetooth. Your photos go from this \(Device.name) to your frame and nowhere else: there is no account and no server.")
                 }
                 Section {
                     Link("Build your own frame", destination: Self.build)

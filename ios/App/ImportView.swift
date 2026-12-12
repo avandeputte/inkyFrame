@@ -54,6 +54,7 @@ struct ImportView: View {
     @State private var skipped = 0
     @State private var editing: Draft.ID?
     @State private var preparing: Int?
+    @Environment(\.horizontalSizeClass) private var widthClass
 
     private var ratio: CGFloat { CGFloat(hang.width) / CGFloat(hang.height) }
 
@@ -76,7 +77,7 @@ struct ImportView: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding([.horizontal, .top])
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: widthClass == .regular ? 200 : 150), spacing: 8)], spacing: 8) {
                             ForEach(drafts) { draft in
                                 CropView(image: draft.image, crop: draft.crop)
                                     .aspectRatio(ratio, contentMode: .fit)
@@ -199,6 +200,9 @@ struct CropEditor: View {
 
     private var ratio: CGFloat { CGFloat(hang.width) / CGFloat(hang.height) }
 
+    /// The controls stay this wide at most, so that they do not stretch across an iPad. The picture takes the room.
+    private static let controls: CGFloat = 560
+
     var body: some View {
         VStack(spacing: 16) {
             Picker("View", selection: $asOnFrame) {
@@ -206,6 +210,7 @@ struct CropEditor: View {
                 Text("On the frame").tag(true)
             }
             .pickerStyle(.segmented)
+            .frame(maxWidth: Self.controls)
             GeometryReader { geometry in
                 let size = fit(in: geometry.size)
                 ZStack {
@@ -228,12 +233,14 @@ struct CropEditor: View {
                 }
             }
             .pickerStyle(.segmented)
+            .frame(maxWidth: Self.controls)
             if asOnFrame && draft.effect == .none {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Colour strength").font(.footnote)
                     Slider(value: $colour, in: 0...1)
                     Text("Applies to every plain photo you send.").font(.caption).foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: Self.controls)
             } else if !asOnFrame {
                 Text("Drag to move, pinch to zoom.").font(.footnote).foregroundStyle(.secondary)
             }
@@ -244,6 +251,7 @@ struct CropEditor: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .frame(maxWidth: Self.controls)
         }
         .padding()
         .navigationTitle("Adjust")
