@@ -7,7 +7,7 @@ struct FrameError: LocalizedError {
 
     var errorDescription: String? {
         switch code {
-        case "unpaired": return "The frame does not know this phone any more. Pair it again."
+        case "unpaired": return "The frame does not know this \(Device.name) any more. Pair it again."
         case "pairing_closed": return "Hold button D on the frame for two seconds, then try again."
         case "full": return "The frame's storage is full."
         case "bad_photo", "bad_size", "bad_hash": return "The photo did not arrive whole. Try again."

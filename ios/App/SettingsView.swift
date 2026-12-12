@@ -48,7 +48,7 @@ struct SettingsView: View {
                         DatePicker("Until", selection: clockTime($draft.quietTo), displayedComponents: .hourAndMinute)
                     }
                 } footer: {
-                    Text("No photo changes by itself in quiet hours. The frame has no clock of its own: it takes the time from this phone whenever the app connects.")
+                    Text("No photo changes by itself in quiet hours. The frame has no clock of its own: it takes the time from this \(Device.name) whenever the app connects.")
                 }
                 Section {
                     Picker("The frame hangs", selection: $draft.hang) {
@@ -144,7 +144,7 @@ struct SettingsView: View {
                     }
                 }
             } message: {
-                Text("This phone can no longer change the frame until it is paired again. The photos stay on the frame.")
+                Text("This \(Device.name) can no longer change the frame until it is paired again. The photos stay on the frame.")
             }
             .confirmationDialog("\(session.goneFromFrame) photos in the backup are no longer on the frame",
                                 isPresented: $confirmBackup, titleVisibility: .visible) {

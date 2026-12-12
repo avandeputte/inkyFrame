@@ -79,7 +79,7 @@ struct SetupView: View {
         } header: {
             Text("What is this frame called?")
         } footer: {
-            Text("The name shows in this app and when a phone looks for frames nearby.")
+            Text("The name shows in this app and when the app looks for frames nearby.")
         }
     }
 
