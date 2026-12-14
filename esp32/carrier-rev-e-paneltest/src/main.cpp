@@ -15,6 +15,7 @@
 #include <SPI.h>
 #include <Wire.h>
 #include "sd_diskio.h"
+#include "driver/gpio.h"
 #include "esp_system.h"
 #include "pattern.h"
 
@@ -88,15 +89,86 @@ void wait(uint32_t ms) {
 }
 
 // ---------------------------------------------------------------- battery gauge
-bool wireUp = false;
+bool wireUp = false, gaugeFound = false;
 float cellVolts() {
-  if (!wireUp) return 0;
+  if (!wireUp || !gaugeFound) return 0;
   Wire.beginTransmission(0x36);
   Wire.write(0x02);
   if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x36, 2) != 2) return 0;
   uint16_t v = Wire.read() << 8;
   v |= Wire.read();
   return v * 78.125e-6;
+}
+
+// ---------------------------------------------------------------- I2C bus check
+// Looks at the two bus lines as plain pins first (do they rest high, can each be pulled low without
+// dragging the other along), then asks the two expected addresses and scans. Leaves the bus running.
+const char *wireError(uint8_t e) {
+  switch (e) {
+    case 0: return "answers";
+    case 2: return "no answer (address not acknowledged)";
+    case 3: return "no answer (data not acknowledged)";
+    case 5: return "timeout (a line is held)";
+    default: return "bus error";
+  }
+}
+
+void busCheck(const char *when) {
+  if (wireUp) Wire.end();
+  wireUp = false;
+  pinMode(PIN_SDA, INPUT);
+  pinMode(PIN_SCL, INPUT);
+  delay(5);
+  int sda = digitalRead(PIN_SDA), scl = digitalRead(PIN_SCL);
+  // pull SDA low: SCL must stay high
+  pinMode(PIN_SDA, OUTPUT_OPEN_DRAIN);
+  digitalWrite(PIN_SDA, LOW);
+  delay(2);
+  int sdaLow = digitalRead(PIN_SDA), sclWhile = digitalRead(PIN_SCL);
+  pinMode(PIN_SDA, INPUT);
+  delay(2);
+  int sdaBack = digitalRead(PIN_SDA);
+  // pull SCL low: SDA must stay high
+  pinMode(PIN_SCL, OUTPUT_OPEN_DRAIN);
+  digitalWrite(PIN_SCL, LOW);
+  delay(2);
+  int sclLow = digitalRead(PIN_SCL), sdaWhile = digitalRead(PIN_SDA);
+  pinMode(PIN_SCL, INPUT);
+  delay(2);
+  int sclBack = digitalRead(PIN_SCL);
+  // the voltages last, then both pins back from analogue use to ordinary inputs before the bus starts
+  int mvSda = analogReadMilliVolts(PIN_SDA), mvScl = analogReadMilliVolts(PIN_SCL);
+  gpio_reset_pin((gpio_num_t)PIN_SDA);
+  gpio_reset_pin((gpio_num_t)PIN_SCL);
+  pinMode(PIN_SDA, INPUT);
+  pinMode(PIN_SCL, INPUT);
+  delay(2);
+  bool linesOk = sda && scl && sdaBack && sclBack && sclWhile && sdaWhile;
+  String d = String(when) + ": at rest SDA=" + sda + " (" + mvSda + " mV) SCL=" + scl + " (" + mvScl + " mV); SDA pulled low reads " + sdaLow +
+             " and SCL then reads " + sclWhile + "; SCL pulled low reads " + sclLow + " and SDA then reads " + sdaWhile + "; released, SDA=" +
+             sdaBack + " SCL=" + sclBack;
+  result(linesOk ? "PASS" : "FAIL", "I2C lines", d);
+
+  bool began = Wire.begin(PIN_SDA, PIN_SCL, 100000);
+  Wire.setTimeOut(50);
+  wireUp = true;
+  Wire.beginTransmission(0x36);
+  uint8_t eGauge = Wire.endTransmission();
+  Wire.beginTransmission(0x50);
+  uint8_t eInky = Wire.endTransmission();
+  String found;
+  for (uint8_t a = 0x08; a < 0x78; a++) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) found += "0x" + String(a, HEX) + " ";
+  }
+  gaugeFound = eGauge == 0;
+  String b = String(when) + ": bus start " + (began ? "ok" : "FAILED") + "; gauge 0x36 " + wireError(eGauge) + " (code " + eGauge +
+             "); Inky ID memory 0x50 " + wireError(eInky) + " (code " + eInky + "); scan finds: " + (found.length() ? found : String("nothing"));
+  result(gaugeFound ? "PASS" : "FAIL", "I2C bus", b);
+  if (gaugeFound) {
+    float v = cellVolts();
+    result("INFO", "battery", String(v, 3) + " V");
+  }
 }
 
 // ---------------------------------------------------------------- display power
@@ -350,7 +422,7 @@ void setup() {
   bool lastDrawDied = drawGuard == GUARD && why != ESP_RST_POWERON;
   Serial.println();
   Serial.println("==== Inky carrier rev E panel test ====");
-  Serial.println("INFO  panel test version 1");
+  Serial.println("INFO  panel test version 2");
   Serial.printf("INFO  this start: %s\n", resetName(why));
 
   float rise = powerCycleDisplay();
@@ -358,18 +430,8 @@ void setup() {
   if (rise >= 0) power = "rail emptied, then up in " + String(rise, 1) + " ms with the display on it";
   result(rise >= 0 ? "PASS" : "FAIL", "display power", power);
 
-  // I2C: the battery gauge (0x36) and, through the header, whatever the Inky has on its bus
-  Wire.begin(PIN_SDA, PIN_SCL, 100000);
-  Wire.setTimeOut(50);
-  wireUp = true;
-  String found;
-  for (uint8_t a = 0x08; a < 0x78; a++) {
-    Wire.beginTransmission(a);
-    if (Wire.endTransmission() == 0) found += "0x" + String(a, HEX) + " ";
-  }
-  result("INFO", "I2C scan", (found.length() ? found : String("nothing answers")) + "(0x36 is the battery gauge, 0x50 the Inky's own ID memory)");
-  float v = cellVolts();
-  if (v > 0) result("INFO", "battery", String(v, 3) + " V");
+  // I2C: the battery gauge (0x36) and, through the header, the Inky's ID memory (0x50)
+  busCheck("before the redraw");
 
   // A card in the slot shares the clock and data lines with the display. Until it has been told to use
   // SPI it listens to every clock edge, so it is woken into SPI mode first; after that it ignores the
@@ -397,8 +459,11 @@ void setup() {
     drawPicture();
     drawGuard = 0;
   }
+  busCheck("after the redraw, display still powered");
   Wire.end();
   wireUp = false;
+  pinMode(PIN_SDA, INPUT);
+  pinMode(PIN_SCL, INPUT);
   displayOff();   // the picture stays on the panel without power
   Serial.printf("==== done: %d passed, %d failed. Buttons: press A, B, C and D once each; every press is printed. ====\n", nPass, nFail);
 }
