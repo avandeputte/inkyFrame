@@ -91,37 +91,96 @@ void testModule() {
 // ---------------------------------------------------------------- hand-soldered pads
 // One pad at a time is driven low, then high, weakly (5 mA), while every other pad listens.
 // A pad that changes together with the driven one is joined to it.
+// The display rail has 440 uF on it and the switch has no discharge path, so after an earlier run the
+// rail stays up for a long time, or sits half way if a card drew it down. Four pads hang on that rail
+// through pull-ups, and at a half-way voltage they read as noise. Empty it through the two 4.7 k bus
+// pull-ups. Returns true if it had to.
+bool drainRail() {
+  pinMode(PIN_EPD_PWR, OUTPUT);
+  digitalWrite(PIN_EPD_PWR, LOW);
+  pinMode(PIN_BUSY, INPUT);
+  pinMode(PIN_SD_CS, INPUT);
+  pinMode(PIN_SDA, OUTPUT);
+  pinMode(PIN_SCL, OUTPUT);
+  digitalWrite(PIN_SDA, LOW);
+  digitalWrite(PIN_SCL, LOW);
+  delay(20);
+  bool high = digitalRead(PIN_BUSY);
+  bool was = high || analogReadMilliVolts(PIN_BUSY) > 150;
+  gpio_reset_pin((gpio_num_t)PIN_BUSY);   // back from the analogue reading to an ordinary input
+  pinMode(PIN_BUSY, INPUT);
+  if (was) {
+    // down to the point where BUSY reads low (about a volt), then three more seconds: the two 4.7 k
+    // against 440 uF take about one second to lose two thirds of what is left
+    uint32_t t = millis();
+    while (digitalRead(PIN_BUSY) && millis() - t < 8000) delay(20);
+    delay(3000);
+  }
+  pinMode(PIN_SDA, INPUT);
+  pinMode(PIN_SCL, INPUT);
+  delay(20);
+  return was;
+}
+
+const int SWEEPS = 5;
 void testPads() {
   releaseAll();
   delay(5);
-  String stuck, joined;
+  bool drained = drainRail();
+  String stuck, joined, seen;
   // 5 V enable: must read low, with its pull-down and our low output
   bool en = digitalRead(PIN_5V_EN);
   result(en ? "FAIL" : "PASS", "5 V enable held low", en ? "reads HIGH" : "reads low");
-  for (int d = 0; d < NPADS; d++) {
-    int g = PADS[d].gpio;
-    uint8_t lo[NPADS], hi[NPADS];
-    pinMode(g, OUTPUT);
-    gpio_set_drive_capability((gpio_num_t)g, GPIO_DRIVE_CAP_0);
-    gpio_set_direction((gpio_num_t)g, GPIO_MODE_INPUT_OUTPUT);
-    digitalWrite(g, LOW);
-    delayMicroseconds(600);
-    for (int j = 0; j < NPADS; j++) lo[j] = digitalRead(PADS[j].gpio);
-    digitalWrite(g, HIGH);
-    delayMicroseconds(600);
-    for (int j = 0; j < NPADS; j++) hi[j] = digitalRead(PADS[j].gpio);
-    bool en2 = digitalRead(PIN_5V_EN);
-    digitalWrite(g, LOW);
-    pinMode(g, PADS[d].external ? INPUT : INPUT_PULLUP);
-    if (lo[d] != 0) stuck += String(PADS[d].name) + " cannot be pulled low; ";
-    if (hi[d] != 1) stuck += String(PADS[d].name) + " cannot be pulled high (joined to ground or to the 5 V enable pad?); ";
-    if (en2) stuck += String(PADS[d].name) + " raises the 5 V enable line; ";
-    for (int j = 0; j < NPADS; j++)
-      if (j != d && lo[j] == 0 && hi[j] == 1) joined += String(PADS[d].name) + " + " + PADS[j].name + "; ";
-    delayMicroseconds(300);
+  // A card in the slot closes the detect switch to ground. That pad is then not driven high.
+  pinMode(PIN_SD_DETECT, INPUT_PULLUP);
+  delay(2);
+  bool cardIn = digitalRead(PIN_SD_DETECT) == 0;
+  static uint8_t follows[NPADS][NPADS];
+  uint8_t noLow[NPADS], noHigh[NPADS], raises[NPADS];
+  memset(follows, 0, sizeof(follows));
+  memset(noLow, 0, sizeof(noLow));
+  memset(noHigh, 0, sizeof(noHigh));
+  memset(raises, 0, sizeof(raises));
+  for (int sweep = 0; sweep < SWEEPS; sweep++) {
+    for (int d = 0; d < NPADS; d++) {
+      int g = PADS[d].gpio;
+      if (g == PIN_SD_DETECT && cardIn) continue;
+      uint8_t lo[NPADS], hi[NPADS];
+      pinMode(g, OUTPUT);
+      gpio_set_drive_capability((gpio_num_t)g, GPIO_DRIVE_CAP_0);
+      gpio_set_direction((gpio_num_t)g, GPIO_MODE_INPUT_OUTPUT);
+      digitalWrite(g, LOW);
+      delayMicroseconds(600);
+      for (int j = 0; j < NPADS; j++) lo[j] = digitalRead(PADS[j].gpio);
+      digitalWrite(g, HIGH);
+      delayMicroseconds(600);
+      for (int j = 0; j < NPADS; j++) hi[j] = digitalRead(PADS[j].gpio);
+      if (digitalRead(PIN_5V_EN)) raises[d]++;
+      digitalWrite(g, LOW);
+      pinMode(g, PADS[d].external ? INPUT : INPUT_PULLUP);
+      if (lo[d] != 0) noLow[d]++;
+      if (hi[d] != 1) noHigh[d]++;
+      for (int j = 0; j < NPADS; j++)
+        if (j != d && lo[j] == 0 && hi[j] == 1) follows[d][j]++;
+      delayMicroseconds(300);
+    }
   }
-  result(stuck.length() ? "FAIL" : "PASS", "pads: none stuck", stuck.length() ? stuck : String("all 19 can be driven low and high"));
-  result(joined.length() ? "FAIL" : "PASS", "pads: none joined", joined.length() ? joined : String("no pad follows another"));
+  for (int d = 0; d < NPADS; d++) {
+    if (noLow[d]) stuck += String(PADS[d].name) + " cannot be pulled low; ";
+    if (noHigh[d]) stuck += String(PADS[d].name) + " cannot be pulled high (joined to ground or to the 5 V enable pad?); ";
+    if (raises[d]) stuck += String(PADS[d].name) + " raises the 5 V enable line; ";
+    for (int j = 0; j < NPADS; j++) {
+      if (follows[d][j] == SWEEPS) joined += String(PADS[j].name) + " follows " + PADS[d].name + "; ";
+      else if (follows[d][j]) seen += String(PADS[j].name) + " followed " + PADS[d].name + " in " + follows[d][j] + " of " + SWEEPS + "; ";
+    }
+  }
+  String okStuck = cardIn ? String("18 of 19 can be driven low and high; card detect is held at ground by the card in the slot, as it should be")
+                          : String("all 19 can be driven low and high");
+  result(stuck.length() ? "FAIL" : "PASS", "pads: none stuck", stuck.length() ? stuck : okStuck);
+  String okJoined = String("no pad follows another in ") + SWEEPS + " sweeps";
+  if (drained) okJoined += " (display rail emptied first)";
+  result(joined.length() ? "FAIL" : "PASS", "pads: none joined", joined.length() ? joined : okJoined);
+  if (seen.length()) result("INFO", "pads: not repeatable", seen);
   releaseAll();
 }
 
@@ -151,25 +210,7 @@ bool railOn = false;
 void testDisplaySwitch() {
   const int rail[4] = {PIN_BUSY, PIN_SDA, PIN_SCL, PIN_SD_CS};
   for (int i = 0; i < 4; i++) pinMode(rail[i], INPUT);
-  pinMode(PIN_EPD_PWR, OUTPUT);
-  digitalWrite(PIN_EPD_PWR, LOW);
-  delay(20);
-  // After an earlier run the rail's 440 uF still hold it up (the switch has no discharge path).
-  // Empty them through the two 4.7 k bus pull-ups, so that "off" can be seen to be off.
-  bool drained = false;
-  if (digitalRead(PIN_BUSY)) {
-    drained = true;
-    pinMode(PIN_SDA, OUTPUT);
-    pinMode(PIN_SCL, OUTPUT);
-    digitalWrite(PIN_SDA, LOW);
-    digitalWrite(PIN_SCL, LOW);
-    uint32_t t = millis();
-    while (digitalRead(PIN_BUSY) && millis() - t < 8000) delay(20);
-    delay(1500);
-    pinMode(PIN_SDA, INPUT);
-    pinMode(PIN_SCL, INPUT);
-    delay(20);
-  }
+  bool drained = drainRail();
   String off;
   int offHigh = 0;
   for (int i = 0; i < 4; i++) {
@@ -236,8 +277,19 @@ void testI2C() {
   } else {
     bool ok = true;
     uint16_t ver = gaugeRead(0x08, ok), vcell = gaugeRead(0x02, ok), soc = gaugeRead(0x04, ok);
-    result(ok ? "PASS" : "FAIL", "battery gauge MAX17048",
-           "version 0x" + String(ver, HEX) + ", cell " + String(vcell * 78.125e-6, 3) + " V, " + String(soc / 256.0, 1) + " %");
+    // The gauge keeps its estimate from the moment it first got power. If that was before the battery
+    // went in, the estimate starts from empty. Quick-start (MODE 0x06 = 0x4000) makes it start over
+    // from the voltage it sees now.
+    Wire.beginTransmission(0x36);
+    Wire.write(0x06);
+    Wire.write(0x40);
+    Wire.write(0x00);
+    bool qs = Wire.endTransmission() == 0;
+    delay(1000);
+    uint16_t vcell2 = gaugeRead(0x02, ok), soc2 = gaugeRead(0x04, ok);
+    result(ok && qs ? "PASS" : "FAIL", "battery gauge MAX17048",
+           "version 0x" + String(ver, HEX) + ", cell " + String(vcell2 * 78.125e-6, 3) + " V, " + String(soc2 / 256.0, 1) +
+               " % after starting its estimate over (it said " + String(soc / 256.0, 1) + " % at " + String(vcell * 78.125e-6, 3) + " V before)");
   }
   Wire.end();
   pinMode(PIN_SDA, INPUT);
@@ -254,10 +306,21 @@ void testCard() {
     return;
   }
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_SD_CS);
-  bool ok = SD.begin(PIN_SD_CS, SPI, 4000000);
-  if (!ok) {
-    result("SKIP", "microSD card",
-           String("no card answered; card detect reads ") + (cd ? "high" : "low") + ". Put a FAT32 card in and send r to test the slot.");
+  delay(250);   // a card wants its supply steady for a while before the first command
+  bool ok = false;
+  int tries = 0;
+  while (!ok && tries < 3) {
+    tries++;
+    ok = SD.begin(PIN_SD_CS, SPI, 4000000);
+    if (!ok) {
+      SD.end();
+      delay(300);
+    }
+  }
+  if (!ok && cd) {
+    result("SKIP", "microSD card", "slot empty (card detect reads high). Put a FAT32 card in and send r to test the slot.");
+  } else if (!ok) {
+    result("FAIL", "microSD card", "card detect says a card is in, but it did not answer in 3 tries");
   } else {
     const char *types[] = {"none", "MMC", "SD", "SDHC", "unknown"};
     uint8_t t = SD.cardType();
@@ -272,7 +335,7 @@ void testCard() {
     }
     result("PASS", "microSD card",
            String(types[t > 4 ? 4 : t]) + ", " + String((uint32_t)(SD.cardSize() / (1024 * 1024))) + " MB, " + files +
-               " entries in the top folder (read only, nothing written); card detect reads " + (cd ? "high" : "low") + " with the card in");
+               " entries in the top folder (read only, nothing written); answered on try " + tries + "; card detect reads " + (cd ? "high (WRONG)" : "low") + " with the card in");
     SD.end();
   }
   SPI.end();
@@ -297,6 +360,7 @@ void runAll() {
   nPass = nFail = nSkip = 0;
   Serial.println();
   Serial.println("==== Inky carrier rev E self-test ====");
+  Serial.println("INFO  test version 2");
   hold5vOff();
   testModule();
   testPads();
