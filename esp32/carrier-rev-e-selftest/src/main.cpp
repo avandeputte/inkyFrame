@@ -7,7 +7,8 @@
 // It never switches the 5 V output on: that output feeds the XIAO's own USB socket, and a
 // computer is plugged into it while this runs.
 //
-// Send "r" to run the tests again. A status line is printed every two seconds.
+// Send "r" to run the tests again (the board restarts and runs them from a clean start). A status line is
+// printed every two seconds.
 
 #include <Arduino.h>
 #include <SD.h>
@@ -15,6 +16,7 @@
 #include <WiFi.h>
 #include <Wire.h>
 #include "sd_diskio.h"
+#include <dirent.h>
 #include "driver/gpio.h"
 
 // ---- the rev E pin table (docs: Inky carrier rev E)
@@ -207,10 +209,8 @@ void testButtons() {
     pinMode(b[i], INPUT);   // no internal pull: only the board's 100 k can lift it
     delay(2);
     int v = digitalRead(b[i]);
-    int mv = analogReadMilliVolts(b[i]);
-    pinMode(b[i], INPUT);
     ok = ok && v == 1;
-    s += String(nm[i]) + "=" + (v ? "high" : "LOW") + " " + mv + " mV  ";
+    s += String(nm[i]) + "=" + (v ? "high" : "LOW") + "  ";
   }
   result(ok ? "PASS" : "FAIL", "button pull-ups R12 to R15", s + "(no display, so no button can be pressed)");
 }
@@ -307,6 +307,11 @@ void testI2C() {
 }
 
 // ---------------------------------------------------------------- card slot
+// The card is woken and read sector by sector first, and a file system is mounted only when a FAT volume
+// has been seen on it. (The SD library leaves a stale pointer behind when a mount fails, which crashed a
+// second run of an earlier version of this test.)
+extern "C" unsigned char ff_disk_initialize(unsigned char pdrv);
+
 static uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 static uint8_t sector[512];
 
@@ -323,58 +328,50 @@ String volumeKind(uint8_t pdrv, uint32_t lba) {
   return "nothing this test knows";
 }
 
-// Called when the card could not be opened as a FAT volume. Says whether a card answers at all and,
-// if it does, what is on it. Reads the partition table and the first sector of each partition only.
-String probeCard(bool &answered) {
-  answered = false;
-  uint8_t pdrv = sdcard_init(PIN_SD_CS, &SPI, 4000000);
-  if (pdrv == 0xFF) return "no drive slot free in the firmware";
-  sdcard_mount(pdrv, "/sdprobe", 2, false);   // expected to fail here; it wakes the card up on the way
-  sdcard_type_t t = sdcard_type(pdrv);
+// What is on the card: partition table and the kind of each volume. Sets fat when a FAT volume is there
+// that the firmware's file system can open, readable when the first sector could be read at all.
+String describeCard(uint8_t pdrv, bool &fat, bool &readable) {
+  fat = false;
+  readable = sd_read_raw(pdrv, sector, 0);
+  if (!readable) return "its first sector cannot be read";
+  if (sector[510] != 0x55 || sector[511] != 0xAA) return "no partition table and no boot record (blank, or never formatted)";
+  if (!memcmp(sector + 3, "EXFAT   ", 8) || !memcmp(sector + 3, "NTFS    ", 8) || !memcmp(sector + 0x52, "FAT32", 5) ||
+      !memcmp(sector + 0x36, "FAT1", 4)) {
+    String k = volumeKind(pdrv, 0);
+    fat = k.startsWith("FAT");
+    return "no partition table, the volume starts at the first sector: " + k;
+  }
   String s;
-  if (t != CARD_NONE) {
-    answered = true;
-    const char *types[] = {"none", "MMC", "SD", "SDHC", "unknown"};
-    uint64_t bytes = (uint64_t)sdcard_num_sectors(pdrv) * sdcard_sector_size(pdrv);
-    s = String("the card answers as ") + types[t > 4 ? 4 : t] + ", " + String((uint32_t)(bytes / (1024 * 1024))) + " MB; ";
-    if (!sd_read_raw(pdrv, sector, 0)) {
-      s += "its first sector cannot be read";
-    } else if (sector[510] != 0x55 || sector[511] != 0xAA) {
-      s += "its first sector holds no partition table and no boot record (blank, or never formatted)";
-    } else if (!memcmp(sector + 3, "EXFAT   ", 8) || !memcmp(sector + 3, "NTFS    ", 8) || !memcmp(sector + 0x52, "FAT32", 5) ||
-               !memcmp(sector + 0x36, "FAT1", 4)) {
-      s += "no partition table, the volume starts at the first sector: " + volumeKind(pdrv, 0);
-    } else if (sector[0x1C2] == 0xEE) {
-      s += "GUID partition table (what a Mac makes by default):";
-      uint32_t first[4];
-      int n = 0;
-      if (sd_read_raw(pdrv, sector, 2)) {
-        for (int i = 0; i < 4; i++) {
-          const uint8_t *e = sector + 128 * i;
-          bool used = false;
-          for (int k = 0; k < 16; k++) used = used || e[k];
-          if (used) first[n++] = le32(e + 32);
-        }
-      }
-      for (int i = 0; i < n; i++) s += " partition " + String(i + 1) + " " + volumeKind(pdrv, first[i]) + ";";
-      if (!n) s += " no partitions in it";
-    } else {
-      s += "MBR partition table:";
-      uint8_t type[4];
-      uint32_t first[4];
-      int n = 0;
+  uint32_t first[4];
+  uint8_t type[4];
+  int n = 0;
+  if (sector[0x1C2] == 0xEE) {
+    s = "GUID partition table (what a Mac makes by default):";
+    if (sd_read_raw(pdrv, sector, 2)) {
       for (int i = 0; i < 4; i++) {
-        const uint8_t *e = sector + 0x1BE + 16 * i;
-        if (e[4]) {
-          type[n] = e[4];
-          first[n++] = le32(e + 8);
-        }
+        const uint8_t *e = sector + 128 * i;
+        bool used = false;
+        for (int k = 0; k < 16; k++) used = used || e[k];
+        if (used) first[n++] = le32(e + 32);
       }
-      for (int i = 0; i < n; i++) s += " partition " + String(i + 1) + " type 0x" + String(type[i], HEX) + " " + volumeKind(pdrv, first[i]) + ";";
-      if (!n) s += " no partitions in it";
+    }
+    for (int i = 0; i < n; i++) s += " partition " + String(i + 1) + " " + volumeKind(pdrv, first[i]) + ";";
+  } else {
+    s = "MBR partition table:";
+    for (int i = 0; i < 4; i++) {
+      const uint8_t *e = sector + 0x1BE + 16 * i;
+      if (e[4]) {
+        type[n] = e[4];
+        first[n++] = le32(e + 8);
+      }
+    }
+    for (int i = 0; i < n; i++) {
+      String k = volumeKind(pdrv, first[i]);
+      fat = fat || k.startsWith("FAT");
+      s += " partition " + String(i + 1) + " type 0x" + String(type[i], HEX) + " " + k + ";";
     }
   }
-  sdcard_uninit(pdrv);
+  if (!n) s += " no partitions in it";
   return s;
 }
 
@@ -383,46 +380,55 @@ void testCard() {
   delay(2);
   int cd = digitalRead(PIN_SD_DETECT);
   if (!railOn) {
-    result("SKIP", "microSD card", String("card detect reads ") + (cd ? "high" : "low") + "; the slot's supply (display rail) is not up");
+    result("SKIP", "microSD slot", String("card detect reads ") + (cd ? "high" : "low") + "; the slot's supply (display rail) is not up");
     return;
   }
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_SD_CS);
   delay(250);   // a card wants its supply steady for a while before the first command
-  bool ok = false;
+  const char *types[] = {"none", "MMC", "SD", "SDHC", "unknown"};
+  uint8_t pdrv = 0xFF;
+  sdcard_type_t t = CARD_NONE;
   int tries = 0;
-  while (!ok && tries < 3) {
+  while (tries < 3) {
     tries++;
-    ok = SD.begin(PIN_SD_CS, SPI, 4000000);
-    if (!ok) {
-      SD.end();
-      delay(300);
-    }
+    pdrv = sdcard_init(PIN_SD_CS, &SPI, 4000000);
+    if (pdrv == 0xFF) break;
+    ff_disk_initialize(pdrv);   // wakes the card; no file system involved yet
+    t = sdcard_type(pdrv);
+    if (t != CARD_NONE) break;
+    sdcard_uninit(pdrv);
+    pdrv = 0xFF;
+    if (cd) break;   // the slot is empty: once is enough
+    delay(300);
   }
-  bool answered = false;
-  String found;
-  if (!ok) found = probeCard(answered);
-  if (!ok && answered) {
-    result("FAIL", "microSD card", String("the slot works but no FAT volume opens: ") + found + " (read only, nothing written)");
-  } else if (!ok && cd) {
-    result("SKIP", "microSD card", "slot empty (card detect reads high). Put a FAT32 card in and send r to test the slot.");
-  } else if (!ok) {
-    result("FAIL", "microSD card", "card detect says a card is in, but no card answers");
+  if (t == CARD_NONE) {
+    if (cd) result("SKIP", "microSD slot", "slot empty (card detect reads high). Put a card in and send r to test the slot.");
+    else result("FAIL", "microSD slot", String("card detect says a card is in, but no card answered in ") + tries + " tries");
   } else {
-    const char *types[] = {"none", "MMC", "SD", "SDHC", "unknown"};
-    uint8_t t = SD.cardType();
-    int files = 0;
-    File root = SD.open("/");
-    if (root) {
-      while (File f = root.openNextFile()) {
-        files++;
-        f.close();
+    uint64_t bytes = (uint64_t)sdcard_num_sectors(pdrv) * sdcard_sector_size(pdrv);
+    String card = String("the card answers as ") + types[t > 4 ? 4 : t] + ", " + String((uint32_t)(bytes / (1024 * 1024))) + " MB (try " + tries + ")";
+    bool fat = false, readable = false;
+    String found = describeCard(pdrv, fat, readable);
+    if (!readable) {
+      result("FAIL", "microSD slot", card + ", but " + found);
+    } else if (!fat) {
+      result("PASS", "microSD slot", card + " and its sectors read correctly; card detect reads " + (cd ? "high (WRONG)" : "low") + " with the card in");
+      result("INFO", "microSD card contents", found + " This test opens FAT32 only, so no files were listed. Nothing was written.");
+    } else if (!sdcard_mount(pdrv, "/sd", 5, false)) {
+      result("FAIL", "microSD slot", card + "; " + found + " but the FAT volume would not open");
+    } else {
+      int files = 0;
+      DIR *d = opendir("/sd");
+      if (d) {
+        while (readdir(d)) files++;
+        closedir(d);
       }
-      root.close();
+      sdcard_unmount(pdrv);
+      result("PASS", "microSD slot",
+             card + "; " + found + " " + files + " entries in the top folder (read only, nothing written); card detect reads " +
+                 (cd ? "high (WRONG)" : "low") + " with the card in");
     }
-    result("PASS", "microSD card",
-           String(types[t > 4 ? 4 : t]) + ", " + String((uint32_t)(SD.cardSize() / (1024 * 1024))) + " MB, " + files +
-               " entries in the top folder (read only, nothing written); answered on try " + tries + "; card detect reads " + (cd ? "high (WRONG)" : "low") + " with the card in");
-    SD.end();
+    sdcard_uninit(pdrv);
   }
   SPI.end();
   pinMode(PIN_SD_CS, INPUT);
@@ -446,7 +452,7 @@ void runAll() {
   nPass = nFail = nSkip = 0;
   Serial.println();
   Serial.println("==== Inky carrier rev E self-test ====");
-  Serial.println("INFO  test version 3");
+  Serial.println("INFO  test version 4");
   hold5vOff();
   testModule();
   testPads();
@@ -479,7 +485,13 @@ void loop() {
   static uint32_t last = 0;
   if (Serial.available()) {
     int c = Serial.read();
-    if (c == 'r' || c == 'R') runAll();
+    if (c == 'r' || c == 'R') {
+      // start over from a reset, so that every run begins in the same state
+      Serial.println("restarting to run the tests again");
+      Serial.flush();
+      delay(100);
+      ESP.restart();
+    }
   }
   if (millis() - last >= 2000) {
     last = millis();
