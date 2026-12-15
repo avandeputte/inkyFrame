@@ -255,10 +255,10 @@ final class Session: ObservableObject {
 
     /// The picture of a photo, made from the photo file that some backup on this phone holds. Nil when none does.
     private static func fromBackups(_ id: String, hang: Hang) async -> Data? {
-        let folders = Backups.all().map(\.folder)
+        let places = Backups.all().map { Backups.file(id, in: $0.folder) }
         return await Task.detached(priority: .userInitiated) { () -> Data? in
-            for folder in folders {
-                guard let file = try? Data(contentsOf: Backups.file(id, in: folder)), PhotoFile.id(of: file) == id,
+            for place in places {
+                guard let file = try? Data(contentsOf: place), PhotoFile.id(of: file) == id,
                       let frame = PhotoFile.panel(of: file) else { continue }
                 return Picture.jpeg(frame: frame, hang: hang)
             }
@@ -275,11 +275,14 @@ final class Session: ObservableObject {
         for item in items { Thumbnails.put(item.id, item.thumbnail) }
         // their full-size pictures too, while the phone has the photos at hand: opening one never waits for the frame
         let hang = settings.hang
-        Task.detached(priority: .utility) {
+        Task {
             for item in items {
-                if let frame = PhotoFile.panel(of: item.file), let picture = Picture.jpeg(frame: frame, hang: hang) {
-                    Pictures.put(item.id, hang, picture)
-                }
+                let file = item.file
+                let picture = await Task.detached(priority: .utility) { () -> Data? in
+                    guard let frame = PhotoFile.panel(of: file) else { return nil }
+                    return Picture.jpeg(frame: frame, hang: hang)
+                }.value
+                if let picture { Pictures.put(item.id, hang, picture) }
             }
         }
         UIApplication.shared.isIdleTimerDisabled = true
