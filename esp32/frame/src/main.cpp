@@ -35,6 +35,10 @@
 #include "ff.h"
 #include "freertos/message_buffer.h"
 #include "notices.h"
+extern "C" {
+#include "diskio.h"
+#include "diskio_impl.h"
+}
 #include "sd_diskio.h"
 
 // ---------------------------------------------------------------- the rev E pin table
@@ -45,6 +49,12 @@ const int PIN_SW_A = 13, PIN_SW_B = 12, PIN_CS1 = 11;
 const int PIN_XIAO_LED = 21;   // on when low
 
 extern "C" unsigned char ff_disk_initialize(unsigned char pdrv);
+// the SD driver's own disk functions (not in its header)
+DSTATUS ff_sd_initialize(uint8_t pdrv);
+DSTATUS ff_sd_status(uint8_t pdrv);
+DRESULT ff_sd_read(uint8_t pdrv, uint8_t *buffer, DWORD sector, UINT count);
+DRESULT ff_sd_write(uint8_t pdrv, const uint8_t *buffer, DWORD sector, UINT count);
+DRESULT ff_sd_ioctl(uint8_t pdrv, uint8_t cmd, void *buff);
 
 static SemaphoreHandle_t lock;   // the store, the rotation and the protocol: one task at a time
 struct Held {
@@ -110,6 +120,8 @@ static bool cardHasFat(uint8_t pdrv, String &kind) {
   return false;
 }
 
+static DSTATUS cardPresent(uint8_t) { return 0; }
+
 // Wakes a card in the slot (so that it ignores the display's traffic on the shared lines from then on)
 // and mounts it at /sd when it holds a FAT volume.
 static void startCard() {
@@ -139,6 +151,12 @@ static void startCard() {
     sdcard_uninit(pdrv);   // it stays awake in SPI mode, off the shared lines
     return;
   }
+  // Before every file operation the driver asks the card for its status and stops listening half way
+  // through the answer; on this board the commands after that come back garbled. A read or a write that
+  // fails says just as well that the card is gone, so the file system is told the card is there.
+  static const ff_diskio_impl_t impl = {
+      .init = &ff_sd_initialize, .status = &cardPresent, .read = &ff_sd_read, .write = &ff_sd_write, .ioctl = &ff_sd_ioctl};
+  ff_diskio_register(pdrv, &impl);
   if (!sdcard_mount(pdrv, "/sd", 4, false)) {
     cardNote = "the card's FAT volume would not open";
     sdcard_uninit(pdrv);
@@ -216,6 +234,29 @@ static void cardProbe(const char *when) {
     say("card probe (%s) %lu Hz: status right %d of %d", when, (unsigned long)hz, good, ROUNDS);
   }
   static uint8_t first[512], again[512];
+  const int FEW = 20;
+  int asked = 0, pairs = 0;
+  for (int i = 0; i < FEW; i++)
+    if (!ff_sd_status(cardDrive)) asked++;
+  for (int i = 0; i < FEW; i++) {
+    bool st = !ff_sd_status(cardDrive);
+    if (sd_read_raw(cardDrive, again, 0) && st) pairs++;
+  }
+  say("card probe (%s): the driver's own status check right %d of %d; status check then a read, both right %d of %d", when, asked, FEW, pairs, FEW);
+  for (uint32_t sector : {1u, 8192u, 32775u, 1000003u, 20000001u}) {
+    int got = 0, alike = 0;
+    bool any = false;
+    for (int i = 0; i < FEW; i++) {
+      if (!sd_read_raw(cardDrive, again, sector)) continue;
+      got++;
+      if (!any) {
+        memcpy(first, again, 512);
+        any = true;
+      }
+      if (!memcmp(first, again, 512)) alike++;
+    }
+    say("card probe (%s): sector %lu read %d of %d, the same each time %d", when, (unsigned long)sector, got, FEW, alike);
+  }
   int readOk = 0, same = 0;
   bool have = false;
   for (int i = 0; i < ROUNDS; i++) {
@@ -938,7 +979,7 @@ void setup() {
   startCard();
   if (!LittleFS.begin(true)) say("the board's flash file system would not start");
   say("card: %s", cardNote.c_str());
-  cardProbe("radio off");
+  cardProbe("start");
   readBattery();   // logs what it finds
 
   store = new Store(board, "/littlefs", onCard ? "/sd/inkyframe" : "/littlefs/photos");
@@ -950,14 +991,6 @@ void setup() {
   xTaskCreatePinnedToCore(panelLoop, "panel", 6144, nullptr, 2, &panelTask, 1);
   startBluetooth();
   say("Bluetooth: advertising as inkyFrame");
-  delay(500);
-  cardProbe("Bluetooth advertising");
-  BLEDevice::stopAdvertising();
-  delay(300);
-  cardProbe("Bluetooth on, not advertising");
-  BLEDevice::startAdvertising();
-  delay(300);
-  cardProbe("advertising again");
   if (lastDrawDied) {
     say("the last redraw ended in a reset: waiting a minute before drawing again");
     retryAt = millis() + 60000;
