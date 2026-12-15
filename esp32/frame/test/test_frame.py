@@ -442,3 +442,27 @@ def test_notice_screens_inflate_to_the_pi_ones(frame):
         packer = zlib.compressobj(9, zlib.DEFLATED, -15)
         stream = packer.compress(raw) + packer.flush()
         assert frame.cmd("I " + stream.hex()) == ["I " + hashlib.sha256(raw).hexdigest()]
+
+
+def test_low_battery_mark_sits_bottom_right_as_the_frame_hangs(frame):
+    for portrait in (False, True):
+        raw = bytes.fromhex(frame.cmd("O %d" % portrait)[0][2:])
+        inks = photo.inks_from_frame(raw)  # the picture as the panel lies, 1200 rows of 1600
+        if portrait:
+            inks = numpy.rot90(inks, -1)  # back upright: panel.notice turns upright pictures 90 degrees anticlockwise
+        height, width = inks.shape
+        assert (height, width) == ((1600, 1200) if portrait else (1200, 1600))
+        ys, xs = numpy.nonzero(inks == 3)
+        assert len(ys) > 200
+        assert width - 100 < xs.min() and xs.max() < width - 20  # the right edge, inside the margin
+        assert height - 66 < ys.min() and ys.max() < height - 20  # the bottom edge
+        assert set(numpy.unique(inks)) == {1, 3}
+
+
+def test_redraw_draws_the_same_photo_again(frame):
+    data = picture(30)
+    frame.cmd("K " + data.hex())
+    assert frame.draw().startswith("PHOTO " + photo.photo_id(data))
+    assert frame.draw() == "NONE"
+    frame.cmd("Y")
+    assert frame.draw().startswith("PHOTO " + photo.photo_id(data))

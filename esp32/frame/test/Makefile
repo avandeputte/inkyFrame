@@ -5,7 +5,7 @@
 #   git clone -b 3.0.2 https://github.com/richgel999/miniz
 DEPS ?= /tmp/deps
 OUT ?= /tmp/inkyframe-bridge
-CORE = ../src/core/service.cpp ../src/core/store.cpp ../src/core/rotator.cpp ../src/core/photo.cpp ../src/core/crypto.cpp
+CORE = ../src/core/overlay.cpp ../src/core/service.cpp ../src/core/store.cpp ../src/core/rotator.cpp ../src/core/photo.cpp ../src/core/crypto.cpp
 FLAGS = -std=c++17 -O1 -g -Wall -Wno-unused-result -Wno-maybe-uninitialized -fsanitize=address,undefined \
 	-I$(DEPS)/mbedtls/include -I$(DEPS)/ArduinoJson/src -I$(DEPS)/miniz -I$(OUT)-inc
 

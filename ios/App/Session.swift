@@ -10,6 +10,8 @@ struct FrameStatus {
     var paused = false
     var next: Date?
     var hotspot = "off"
+    /// Percent, from a frame that runs on a battery; nil on one that does not (or cannot tell).
+    var battery: Int?
 
     init(_ json: [String: Any]) {
         photos = json["photos"] as? Int ?? 0
@@ -18,6 +20,7 @@ struct FrameStatus {
         paused = json["paused"] as? Bool ?? false
         if let seconds = json["next"] as? Double { next = Date(timeIntervalSince1970: seconds) }
         hotspot = json["hotspot"] as? String ?? "off"
+        battery = json["battery"] as? Int
     }
 }
 

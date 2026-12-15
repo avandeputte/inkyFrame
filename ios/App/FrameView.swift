@@ -186,7 +186,12 @@ struct FrameView: View {
                         viewing = session.photos.first { $0.id == showing }
                     }
             }
-            Text(caption).font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                if let battery = session.status?.battery {
+                    BatteryLabel(percent: battery)
+                }
+                Text(caption).font(.footnote).foregroundStyle(.secondary)
+            }
             HStack(spacing: 28) {
                 Button {
                     session.step("prev")
@@ -287,5 +292,28 @@ private struct SendingBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .background(.bar)
+    }
+}
+
+/// The frame's battery, shown only for a frame that has one. Red at 15 % and under, when the frame
+/// also puts a small red battery on its panel.
+struct BatteryLabel: View {
+    let percent: Int
+
+    var body: some View {
+        Label("\(percent) %", systemImage: symbol)
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(percent <= 15 ? Color.red : Color.secondary)
+            .accessibilityLabel("Battery \(percent) percent")
+    }
+
+    private var symbol: String {
+        switch percent {
+        case ..<13: return "battery.0percent"
+        case ..<38: return "battery.25percent"
+        case ..<63: return "battery.50percent"
+        case ..<88: return "battery.75percent"
+        default: return "battery.100percent"
+        }
     }
 }

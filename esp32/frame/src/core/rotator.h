@@ -21,6 +21,8 @@ class Rotator {
   void show(const std::string &ident) { want_ = SHOW, wantId_ = ident; }
   void step(int by) { want_ = STEP, wantBy_ = by; }
   void poke() {}   // the loop looks again every turn anyway
+  void skip(const std::string &failed);   // a photo that cannot be read: show the one after it
+  void redraw() { onPanel_ = "\x01unknown"; }   // draw what should be there again, even if it is there
 
   // epoch seconds of the next change by itself, or -1 when none is coming
   int64_t nextChange(int64_t now) const;

@@ -93,3 +93,10 @@ void Rotator::drawn(const Job &job, bool ok) {
   }
   store_.save();
 }
+
+void Rotator::skip(const std::string &failed) {
+  int at = store_.index(failed);
+  int n = (int)store_.photos.size();
+  if (at < 0 || n < 2) return;
+  show(store_.photos[(at + 1) % n].id);
+}

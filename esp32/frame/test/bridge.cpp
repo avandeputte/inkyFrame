@@ -15,6 +15,7 @@
 #include <string>
 
 #include "../src/core/crypto.h"
+#include "../src/core/overlay.h"
 #include "../src/core/photo.h"
 #include "../src/core/rotator.h"
 #include "../src/core/service.h"
@@ -135,6 +136,15 @@ int main(int argc, char **argv) {
       printf("L %s\n", text.c_str());
     } else if (c == 'X') {
       start();
+    } else if (c == 'O') {
+      // the low battery mark on a white frame, hung landscape (0) or portrait (1): the frame as hex
+      uint8_t *raw = (uint8_t *)malloc(photo::FRAME_BYTES);
+      memset(raw, 0x11, photo::FRAME_BYTES);
+      overlay::lowBattery(raw, arg == "1");
+      printf("O %s\n", crypto::hex(raw, photo::FRAME_BYTES).c_str());
+      free(raw);
+    } else if (c == 'Y') {
+      rotator->redraw();
     } else if (c == 'I') {
       // inflate a raw deflate stream (hex) and print the SHA-256 of the result, or "bad"
       std::string bytes = unhexAll(arg);

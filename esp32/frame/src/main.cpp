@@ -26,6 +26,7 @@
 #include <sys/time.h>
 
 #include "core/crypto.h"
+#include "core/overlay.h"
 #include "core/photo.h"
 #include "core/rotator.h"
 #include "core/service.h"
@@ -635,6 +636,9 @@ static void tickHotspot() {
 
 // ---------------------------------------------------------------- battery gauge (MAX17048 at 0x36)
 static bool wireUp = false;
+static const int LOW_BATTERY = 15;   // percent
+static bool batteryLow = false;
+
 static int gaugeRead(uint8_t reg) {   // a 16-bit register, or -1
   Wire.beginTransmission(0x36);
   Wire.write(reg);
@@ -675,6 +679,16 @@ static void readBattery() {
   int before = batteryPercent;
   batteryPercent = (whole == 0 && volts < 3.35f) ? -1 : (whole > 100 ? 100 : whole);
   if (batteryPercent != before) say("battery: %.2f V, %s", volts, batteryPercent < 0 ? "no cell (level unknown)" : (String(batteryPercent) + " %").c_str());
+  // low: a small red battery goes on the panel, drawn over the photo at once; it goes at the next change
+  // once the cell is back over 20 %
+  bool wasLow = batteryLow;
+  if (batteryPercent >= 0 && batteryPercent <= LOW_BATTERY) batteryLow = true;
+  else if (batteryPercent < 0 || batteryPercent >= LOW_BATTERY + 5) batteryLow = false;
+  if (batteryLow && !wasLow && rotator) {
+    say("battery low: the panel shows a red battery");
+    Held held;
+    rotator->redraw();
+  }
 }
 
 // ---------------------------------------------------------------- buttons
@@ -797,17 +811,24 @@ static void tickPanel() {
     ready = photo::inflateFrame(z, n, panelFrame, false);
   } else {
     size_t n = 0;
+    uint32_t t = millis();
     uint8_t *data = store->read(job.id, n);
     ready = data && photo::frame(data, n, panelFrame);
+    if (!ready) {
+      if (!data) say("panel: photo %s could not be read from %s (%lu ms)", job.id.c_str(), onCard ? "the card" : "flash", (unsigned long)(millis() - t));
+      else if (photo::id(data, n) != job.id) say("panel: photo %s is damaged where it is stored: %u bytes that do not match its name", job.id.c_str(), (unsigned)n);
+      else say("panel: photo %s reads back whole but is not a valid photo", job.id.c_str());
+    }
     if (data) free(data);
   }
   if (!ready) {
-    say("panel: could not read %s; trying the next one in a minute", job.kind == Job::PHOTO ? job.id.c_str() : "the notice");
+    say("panel: trying %s in a minute", job.kind == Job::PHOTO ? "the next photo" : "again");
     rotator->drawn(job, false);
-    if (job.kind == Job::PHOTO) rotator->step(+1);
+    if (job.kind == Job::PHOTO) rotator->skip(job.id);
     retryAt = millis() + 60000;
     return;
   }
+  if (batteryLow) overlay::lowBattery(panelFrame, store->settings.hang == "portrait");
   drawing = job;
   panelBusy = true;
   drawGuard = GUARD;
