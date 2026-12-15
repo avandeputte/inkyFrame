@@ -152,7 +152,9 @@ static void startCard() {
   delay(250);
   uint8_t pdrv = 0xFF;
   for (int tries = 0; tries < 3 && pdrv == 0xFF; tries++) {
-    pdrv = sdcard_init(PIN_SD_CS, &SPI, 4000000);   // the lines also run to the display: no faster
+    // 10 MHz. The lines also run to the display; with their drive strength at 1 every sector of the card
+    // read clean by hand at 10 and at 20 MHz, also during a redraw (23,786 sectors each).
+    pdrv = sdcard_init(PIN_SD_CS, &SPI, 10000000);
     if (pdrv == 0xFF) break;
     ff_disk_initialize(pdrv);
     if (sdcard_type(pdrv) == CARD_NONE) {
@@ -503,7 +505,7 @@ static void linesLow() {
 // The display rail feeds the panel, the card and the I2C pull-ups. It is switched off and emptied first
 // (440 uF and no discharge path), so that a card that was half powered starts clean, then on for good.
 static const uint32_t RAIL_EMPTY_MS = 3000;
-static bool powerDisplay(bool emptied) {
+static bool powerDisplay(bool afterSleep) {
   linesLow();
   pinMode(PIN_EPD_PWR, OUTPUT);
   digitalWrite(PIN_EPD_PWR, LOW);
@@ -513,16 +515,17 @@ static bool powerDisplay(bool emptied) {
   digitalWrite(PIN_SCL, LOW);
   uint32_t t = millis();
   while (digitalRead(PIN_BUSY) && millis() - t < 8000) delay(20);
-  // "emptied" is a trial (serial q): a frame that wakes from its sleep emptied the rail before it slept. On
-  // the first board the panel did not answer after such a short start, so it is off unless asked for.
-  delay(emptied && millis() - t < 20 ? 50 : RAIL_EMPTY_MS);
+  // In full at a wake from sleep too, although the rail was emptied before the sleep: switched on after
+  // 50 ms instead, the panel held BUSY low and took no picture until the next restart (4 wakes of 4; with
+  // the three seconds, 2 of 2 drew).
+  delay(RAIL_EMPTY_MS);
   pinMode(PIN_SDA, INPUT);
   pinMode(PIN_SCL, INPUT);
   digitalWrite(PIN_EPD_PWR, HIGH);
   t = millis();
   bool up = false;
   while (millis() - t < 500 && !(up = digitalRead(PIN_SDA))) delay(1);
-  delay(200);
+  delay(afterSleep ? 500 : 200);   // a card that was without power for long answers its first commands badly
   digitalWrite(PIN_SD_CS, HIGH);
   digitalWrite(PIN_CS0, HIGH);
   digitalWrite(PIN_CS1, HIGH);
@@ -768,10 +771,9 @@ struct Naps {
   uint32_t asleep, awake;       // seconds, since the power came on
   int64_t sleptAt;
   char onPanel[48];             // what the panel shows: it keeps its picture with the power off
-  uint8_t quickWake;            // a trial (serial q): skip the three seconds of emptying the rail at a wake
 };
 RTC_NOINIT_ATTR Naps naps;
-const uint32_t NAP_MARK = 0x51EE9A01;
+const uint32_t NAP_MARK = 0x51EE9A02;   // a new number whenever Naps changes its shape
 
 // ---------------------------------------------------------------- pace
 // The processor runs at 80 MHz, the least Bluetooth allows, and at 240 MHz only while there is work: a phone
@@ -1438,7 +1440,7 @@ void setup() {
   panelFrame = (uint8_t *)ps_malloc(photo::FRAME_BYTES);
   if (!panelFrame) say("NO PSRAM: this firmware needs the XIAO ESP32-S3 Plus");
 
-  say("display rail: %s%s", powerDisplay(slept && naps.quickWake) ? "up" : "DID NOT COME UP", slept && naps.quickWake ? " (the quick way)" : "");
+  say("display rail: %s", powerDisplay(slept) ? "up" : "DID NOT COME UP");
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, -1);
   driveLines(LINE_DRIVE);
   startCard();
@@ -1523,10 +1525,6 @@ void loop() {
     else if (c == 'Z') {                  // sleep for half a minute, to see the clock wake the frame
       if (panelBusy || wifiState != "off") say("not sleeping: the panel or the hotspot is busy");
       else nap(30);
-    }
-    else if (c == 'q') {                  // a trial: the quick start of the display rail at a wake, on or off
-      naps.quickWake = !naps.quickWake;
-      say("waking the quick way: %s", naps.quickWake ? "on" : "off");
     }
     else if (c == 'l') sayLines("asked");
     else if (c == 'n') {                  // the next photo, as button A but without the radio
