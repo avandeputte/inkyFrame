@@ -1,0 +1,875 @@
+// inkyFrame on the Inky carrier board, rev E (Seeed XIAO ESP32-S3 Plus), driving an Inky Impression 13.3.
+//
+// The same frame as the Raspberry Pi version (pi/inkyframe) and the same protocol (docs/PROTOCOL.md), so the
+// iPhone app works with either. The frame's logic is in src/core and is tested on a computer (test/). This
+// file is the board: the panel, Bluetooth, the Wi-Fi hotspot with its HTTP server, the card, the buttons.
+//
+// This first version stays awake and reachable all the time (no deep sleep yet).
+//
+// Photos live on the microSD card when a FAT32 card is in the slot (folder inkyframe), otherwise in the
+// board's own flash (room for a few dozen). Settings and paired phones are always in the board's flash.
+//
+// Over the XIAO's USB port (115200) it logs what it does; send "s" for a status line, "p" to open pairing
+// (as holding button D for two seconds), "r" to restart.
+//
+// It never switches the 5 V output on: that output feeds the XIAO's own USB socket.
+
+#include <Arduino.h>
+#include <BLE2902.h>
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <LittleFS.h>
+#include <SPI.h>
+#include <WiFi.h>
+#include <Wire.h>
+#include <esp_http_server.h>
+#include <sys/time.h>
+
+#include "core/crypto.h"
+#include "core/photo.h"
+#include "core/rotator.h"
+#include "core/service.h"
+#include "core/store.h"
+#include "esp_system.h"
+#include "ff.h"
+#include "freertos/message_buffer.h"
+#include "notices.h"
+#include "sd_diskio.h"
+
+// ---------------------------------------------------------------- the rev E pin table
+const int PIN_SW_C = 1, PIN_SW_D = 2, PIN_SD_DETECT = 3, PIN_BUSY = 4, PIN_SDA = 5, PIN_SCL = 6;
+const int PIN_LED = 43, PIN_CS0 = 44, PIN_SCK = 7, PIN_MISO = 8, PIN_MOSI = 9;
+const int PIN_DC = 38, PIN_RST = 39, PIN_SD_CS = 41, PIN_5V_EN = 42, PIN_EPD_PWR = 10;
+const int PIN_SW_A = 13, PIN_SW_B = 12, PIN_CS1 = 11;
+const int PIN_XIAO_LED = 21;   // on when low
+
+extern "C" unsigned char ff_disk_initialize(unsigned char pdrv);
+
+static SemaphoreHandle_t lock;   // the store, the rotation and the protocol: one task at a time
+struct Held {
+  Held() { xSemaphoreTakeRecursive(lock, portMAX_DELAY); }
+  ~Held() { xSemaphoreGiveRecursive(lock); }
+};
+
+static void say(const char *fmt, ...) {
+  char line[240];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(line, sizeof(line), fmt, args);
+  va_end(args);
+  uint32_t ms = millis();
+  Serial.printf("[%5lu.%03lu] %s\n", (unsigned long)(ms / 1000), (unsigned long)(ms % 1000), line);
+}
+
+// ---------------------------------------------------------------- storage
+static bool onCard = false;
+static uint8_t cardDrive = 0xFF;
+static String cardNote = "no card";
+
+static uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+// Is there a FAT volume on the card (the only kind this firmware opens)? Reads, never writes. (Mounting
+// anything else leaves the SD driver with a stale pointer, so the card is looked at first.)
+static bool cardHasFat(uint8_t pdrv, String &kind) {
+  static uint8_t sector[512];
+  if (!sd_read_raw(pdrv, sector, 0)) {
+    kind = "unreadable";
+    return false;
+  }
+  auto fatAt = [&](uint32_t lba) -> int {   // 1 FAT, 0 something else, -1 unreadable
+    if (lba && !sd_read_raw(pdrv, sector, lba)) return -1;
+    if (!memcmp(sector + 3, "EXFAT   ", 8)) {
+      kind = "exFAT";
+      return 0;
+    }
+    bool sig = sector[510] == 0x55 && sector[511] == 0xAA;
+    if (sig && (!memcmp(sector + 0x52, "FAT32", 5) || !memcmp(sector + 0x36, "FAT1", 4))) {
+      kind = "FAT";
+      return 1;
+    }
+    return 0;
+  };
+  if (sector[510] != 0x55 || sector[511] != 0xAA) {
+    kind = "blank";
+    return false;
+  }
+  if (!memcmp(sector + 3, "EXFAT   ", 8) || !memcmp(sector + 0x52, "FAT32", 5) || !memcmp(sector + 0x36, "FAT1", 4))
+    return fatAt(0) == 1;
+  if (sector[0x1C2] == 0xEE) {
+    kind = "GUID partition table";
+    return false;
+  }
+  uint32_t first = le32(sector + 0x1BE + 8);
+  if (!sector[0x1BE + 4]) {
+    kind = "no partition";
+    return false;
+  }
+  if (fatAt(first) == 1) return true;
+  if (kind.isEmpty() || kind == "blank") kind = "an unknown volume";
+  return false;
+}
+
+// Wakes a card in the slot (so that it ignores the display's traffic on the shared lines from then on)
+// and mounts it at /sd when it holds a FAT volume.
+static void startCard() {
+  if (digitalRead(PIN_SD_DETECT) != 0) {
+    cardNote = "slot empty";
+    return;
+  }
+  delay(250);
+  uint8_t pdrv = 0xFF;
+  for (int tries = 0; tries < 3 && pdrv == 0xFF; tries++) {
+    pdrv = sdcard_init(PIN_SD_CS, &SPI, 10000000);
+    if (pdrv == 0xFF) break;
+    ff_disk_initialize(pdrv);
+    if (sdcard_type(pdrv) == CARD_NONE) {
+      sdcard_uninit(pdrv);
+      pdrv = 0xFF;
+      delay(300);
+    }
+  }
+  if (pdrv == 0xFF) {
+    cardNote = "a card is in the slot but does not answer";
+    return;
+  }
+  String kind;
+  if (!cardHasFat(pdrv, kind)) {
+    cardNote = "the card holds " + kind + ", which this firmware cannot open: format it as FAT32 (MS-DOS FAT) to keep photos on it";
+    sdcard_uninit(pdrv);   // it stays awake in SPI mode, off the shared lines
+    return;
+  }
+  if (!sdcard_mount(pdrv, "/sd", 4, false)) {
+    cardNote = "the card's FAT volume would not open";
+    sdcard_uninit(pdrv);
+    return;
+  }
+  cardDrive = pdrv;
+  onCard = true;
+  cardNote = "FAT card, " + String((uint32_t)((uint64_t)sdcard_num_sectors(pdrv) * sdcard_sector_size(pdrv) / (1024 * 1024))) + " MB";
+}
+
+static uint64_t roomLeft() {
+  if (onCard) {
+    FATFS *fs;
+    DWORD clusters;
+    char drive[3] = {(char)('0' + cardDrive), ':', 0};
+    if (f_getfree(drive, &clusters, &fs) != FR_OK) return 0;
+#if FF_MAX_SS != 512
+    uint64_t room = (uint64_t)clusters * fs->csize * fs->ssize;
+#else
+    uint64_t room = (uint64_t)clusters * fs->csize * 512;
+#endif
+    const uint64_t reserve = 32ull * 1024 * 1024;
+    return room > reserve ? room - reserve : 0;
+  }
+  uint64_t total = LittleFS.totalBytes(), used = LittleFS.usedBytes();
+  const uint64_t reserve = 256 * 1024;   // state.json and the file system's own blocks
+  return total > used + reserve ? total - used - reserve : 0;
+}
+
+// ---------------------------------------------------------------- display power and the panel
+static void linesLow() {
+  const int p[] = {PIN_CS0, PIN_CS1, PIN_DC, PIN_RST, PIN_SCK, PIN_MOSI, PIN_SD_CS, PIN_LED};
+  for (int pin : p) {
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, LOW);
+  }
+  pinMode(PIN_MISO, INPUT);
+  pinMode(PIN_BUSY, INPUT);
+}
+
+// The display rail feeds the panel, the card and the I2C pull-ups. It is switched off and emptied first
+// (440 uF and no discharge path), so that a card that was half powered starts clean, then on for good.
+static bool powerDisplay() {
+  linesLow();
+  pinMode(PIN_EPD_PWR, OUTPUT);
+  digitalWrite(PIN_EPD_PWR, LOW);
+  pinMode(PIN_SDA, OUTPUT);
+  pinMode(PIN_SCL, OUTPUT);
+  digitalWrite(PIN_SDA, LOW);
+  digitalWrite(PIN_SCL, LOW);
+  uint32_t t = millis();
+  while (digitalRead(PIN_BUSY) && millis() - t < 8000) delay(20);
+  delay(3000);
+  pinMode(PIN_SDA, INPUT);
+  pinMode(PIN_SCL, INPUT);
+  digitalWrite(PIN_EPD_PWR, HIGH);
+  t = millis();
+  bool up = false;
+  while (millis() - t < 500 && !(up = digitalRead(PIN_SDA))) delay(1);
+  delay(200);
+  digitalWrite(PIN_SD_CS, HIGH);
+  digitalWrite(PIN_CS0, HIGH);
+  digitalWrite(PIN_CS1, HIGH);
+  digitalWrite(PIN_RST, HIGH);
+  delay(50);
+  return up;
+}
+
+const uint8_t SEL0 = 1, SEL1 = 2, BOTH = 3;
+static const SPISettings PANEL_SPI(10000000, MSBFIRST, SPI_MODE0);
+
+static void select(uint8_t sel) {
+  if (sel & SEL0) digitalWrite(PIN_CS0, LOW);
+  if (sel & SEL1) digitalWrite(PIN_CS1, LOW);
+}
+static void deselect() {
+  digitalWrite(PIN_CS0, HIGH);
+  digitalWrite(PIN_CS1, HIGH);
+}
+
+// One command, in a bus transaction of its own: the card shares the lines and gets them in between.
+static void command(uint8_t c, uint8_t sel, const uint8_t *data = nullptr, size_t n = 0) {
+  SPI.beginTransaction(PANEL_SPI);
+  select(sel);
+  digitalWrite(PIN_DC, LOW);
+  SPI.transfer(c);
+  if (n) {
+    digitalWrite(PIN_DC, HIGH);
+    SPI.writeBytes(data, n);
+  }
+  deselect();
+  digitalWrite(PIN_DC, LOW);
+  SPI.endTransaction();
+}
+#define CMD(c, sel, ...)                \
+  do {                                  \
+    const uint8_t d_[] = {__VA_ARGS__}; \
+    command(c, sel, d_, sizeof(d_));    \
+  } while (0)
+
+// BUSY is low while the panel works. Waits for it to go high; the wait in ms, or -1.
+static long busyWait(uint32_t timeoutMs) {
+  uint32_t t = millis();
+  while (digitalRead(PIN_BUSY) == 0) {
+    if (millis() - t > timeoutMs) return -1;
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+  return millis() - t;
+}
+
+// Half the picture to one controller, in one transaction: the card must not use the clock while the
+// controller is listening.
+static void sendHalf(uint8_t sel, const uint8_t *bytes) {
+  SPI.beginTransaction(PANEL_SPI);
+  select(sel);
+  digitalWrite(PIN_DC, LOW);
+  SPI.transfer(0x10);
+  digitalWrite(PIN_DC, HIGH);
+  const size_t half = photo::FRAME_BYTES / 2, step = 4800;
+  for (size_t at = 0; at < half; at += step) SPI.writeBytes(bytes + at, step);
+  deselect();
+  digitalWrite(PIN_DC, LOW);
+  SPI.endTransaction();
+}
+
+// The sequence of Pimoroni's inky_el133uf1.py. Returns whether the panel answered at every step.
+static bool drawPanel(const uint8_t *frame, String &note) {
+  digitalWrite(PIN_RST, LOW);
+  vTaskDelay(pdMS_TO_TICKS(30));
+  digitalWrite(PIN_RST, HIGH);
+  vTaskDelay(pdMS_TO_TICKS(300));
+  if (busyWait(1000) < 0) note += "BUSY stayed low after reset; ";
+
+  CMD(0x74, SEL0, 0x00, 0x0C, 0x0C, 0xD9, 0xDD, 0xDD, 0x15, 0x15, 0x55);
+  CMD(0xF0, BOTH, 0x49, 0x55, 0x13, 0x5D, 0x05, 0x10);
+  CMD(0x00, BOTH, 0xDF, 0x6B);
+  CMD(0xA5, SEL0, 0x44, 0x54, 0x00);
+  CMD(0x30, BOTH, 0x08);
+  CMD(0x50, BOTH, 0x37);
+  CMD(0x60, BOTH, 0x03, 0x03);
+  CMD(0x03, SEL0, 0x00, 0xC0, 0x03, 0xA8);
+  CMD(0x03, SEL1, 0x00, 0xC0, 0x03, 0x9A);
+  CMD(0x86, BOTH, 0x10);
+  CMD(0xE3, BOTH, 0x22);
+  CMD(0xE0, BOTH, 0x01);
+  CMD(0x61, BOTH, 0x04, 0xB0, 0x03, 0x20);
+  CMD(0xA4, SEL0, 0x03, 0x00, 0x01, 0x03, 0x00, 0x03, 0x00, 0x00, 0x00);
+  CMD(0x01, SEL0, 0x0F, 0x00, 0x28, 0x2C, 0x28, 0x38);
+  CMD(0xB6, SEL0, 0x07);
+  CMD(0x06, SEL0, 0xE0, 0x20);
+  CMD(0xB7, SEL0, 0x01);
+  CMD(0x05, SEL0, 0xE0, 0x20);
+  CMD(0xB0, SEL0, 0x01);
+  CMD(0xB1, SEL0, 0x02);
+
+  sendHalf(SEL0, frame);
+  sendHalf(SEL1, frame + photo::FRAME_BYTES / 2);
+
+  command(0x04, BOTH);   // power on
+  vTaskDelay(pdMS_TO_TICKS(5));
+  bool ok = true;
+  if (busyWait(2000) < 0) {
+    ok = false;
+    note += "BUSY stayed low after power-on; ";
+  }
+  CMD(0x12, BOTH, 0x00);   // refresh: BUSY drops while the panel redraws and comes back when it is done
+  uint32_t t = millis();
+  long fell = -1, done = -1;
+  while (millis() - t < 5000) {
+    if (digitalRead(PIN_BUSY) == 0) {
+      fell = millis() - t;
+      break;
+    }
+    vTaskDelay(1);
+  }
+  if (fell < 0) {
+    ok = false;
+    note += "BUSY never went low after the refresh command; ";
+    vTaskDelay(pdMS_TO_TICKS(45000));   // in case it is redrawing after all: never cut it off in the middle
+  } else {
+    while (millis() - t < 70000) {
+      if (digitalRead(PIN_BUSY)) {
+        done = millis() - t;
+        break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (done < 0) {
+      ok = false;
+      note += "BUSY still low 70 s after the refresh command; ";
+    } else {
+      note += "redraw " + String(done / 1000.0, 1) + " s; ";
+    }
+  }
+  if (done >= 0 || fell < 0) {   // never power off in the middle of a refresh
+    CMD(0x02, BOTH, 0x00);
+    vTaskDelay(pdMS_TO_TICKS(5));
+    busyWait(2000);
+  }
+  return ok;
+}
+
+// The panel has a task of its own: a redraw takes half a minute, and the phone is answered meanwhile.
+static uint8_t *panelFrame;           // 960,000 bytes, filled by the loop while the panel is idle
+static TaskHandle_t panelTask;
+static volatile bool panelBusy = false, panelDone = false, panelOk = false;
+static String panelNote;
+
+static void panelLoop(void *) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    String note;
+    bool ok = drawPanel(panelFrame, note);
+    panelNote = note;
+    panelOk = ok;
+    panelDone = true;
+  }
+}
+
+// Kept across a restart (not a power cut): set while a redraw runs, so that a redraw which ends in a reset
+// (a supply that sags) is not started again straight away, over and over.
+RTC_NOINIT_ATTR uint32_t drawGuard;
+const uint32_t GUARD = 0xD7A31E55;
+
+// ---------------------------------------------------------------- the board, for the frame's logic
+static BLECharacteristic *txChar;
+static BLEServer *bleServer;
+static volatile bool congested = false;
+
+static String wifiState = "off";   // the hotspot: off, starting, on or failed
+static bool hotspotWanted = false;
+static uint32_t hotspotTouched = 0;
+static HotspotDetails hotspot;
+static httpd_handle_t http = nullptr;
+static int batteryPercent = -1;
+static const int HOTSPOT_IDLE = 180;
+
+struct Board : Env {
+  int64_t now() override { return (int64_t)time(nullptr); }
+  uint32_t millis() override { return ::millis(); }
+  void random(uint8_t *out, size_t n) override { esp_fill_random(out, n); }
+  uint64_t freeBytes() override { return roomLeft(); }
+  void setClock(int64_t seconds) override {
+    struct timeval tv = {(time_t)seconds, 0};
+    settimeofday(&tv, nullptr);
+    say("clock set by a phone");
+  }
+  void send(const uint8_t *fragment, size_t n) override {
+    if (!txChar || bleServer->getConnectedCount() == 0) return;
+    uint32_t t = ::millis();
+    while (congested && ::millis() - t < 2000) vTaskDelay(2);
+    txChar->setValue((uint8_t *)fragment, n);
+    txChar->notify();
+    static uint8_t sent = 0;
+    if (++sent % 4 == 0) vTaskDelay(1);
+  }
+  uint8_t *bigAlloc(size_t n) override { return (uint8_t *)ps_malloc(n); }
+  void bigFree(void *p) override { free(p); }
+  int battery() override { return batteryPercent; }
+  bool hotspotStart(HotspotDetails &d) override {
+    hotspotTouched = ::millis();
+    if (wifiState == "off" || wifiState == "failed") {   // a new network; one that is up (or coming up) stays as it is
+      static const char letters[] = "abcdefghjkmnpqrstuvwxyz23456789";
+      uint8_t raw[16];
+      esp_fill_random(raw, sizeof(raw));
+      hotspot = HotspotDetails();
+      hotspot.ssid = "inkyFrame-";
+      for (int i = 0; i < 4; i++) hotspot.ssid += letters[raw[i] % (sizeof(letters) - 1)];
+      esp_fill_random(raw, sizeof(raw));
+      hotspot.token = crypto::hex(raw, sizeof(raw));
+      hotspot.psk = "";   // an open network, as on the Pi: uploads need the token
+      hotspot.url = "http://192.168.4.1";
+      hotspot.idle = HOTSPOT_IDLE;
+      wifiState = "starting";
+    }
+    hotspotWanted = true;
+    d = hotspot;
+    return true;
+  }
+  void hotspotStop() override { hotspotWanted = false; }
+  const char *hotspotState() override { return wifiState.c_str(); }
+  void log(const char *line) override { say("%s", line); }
+};
+
+static Board board;
+static Store *store;
+static Rotator *rotator;
+static Service *service;
+
+// ---------------------------------------------------------------- Bluetooth
+#define SERVICE_UUID "8f2c29d1-af8b-4b48-baca-0ac479dfc34a"
+#define RX_UUID "8f2c0001-af8b-4b48-baca-0ac479dfc34a"
+#define TX_UUID "8f2c0002-af8b-4b48-baca-0ac479dfc34a"
+#define DATA_UUID "8f2c0003-af8b-4b48-baca-0ac479dfc34a"
+
+// What arrives over the air waits here, in order, for the loop: a kind byte (R, D, or X for a phone that
+// went away) and the bytes written.
+static MessageBufferHandle_t inbox;
+
+static void post(uint8_t kind, const uint8_t *data, size_t n) {
+  static uint8_t item[520];
+  if (n > sizeof(item) - 1) n = sizeof(item) - 1;
+  item[0] = kind;
+  if (n) memcpy(item + 1, data, n);
+  if (xMessageBufferSend(inbox, item, n + 1, pdMS_TO_TICKS(1000)) == 0) say("Bluetooth: inbox full, a write was lost");
+}
+
+struct Written : BLECharacteristicCallbacks {
+  uint8_t kind;
+  explicit Written(uint8_t k) : kind(k) {}
+  void onWrite(BLECharacteristic *c) override { post(kind, c->getData(), c->getLength()); }
+};
+
+struct Links : BLEServerCallbacks {
+  void onConnect(BLEServer *s) override { say("Bluetooth: a phone connected"); }
+  void onDisconnect(BLEServer *s) override {
+    say("Bluetooth: the phone went away");
+    post('X', nullptr, 0);
+    congested = false;
+    BLEDevice::startAdvertising();
+  }
+};
+
+static void gattsEvents(esp_gatts_cb_event_t event, esp_gatt_if_t, esp_ble_gatts_cb_param_t *param) {
+  if (event == ESP_GATTS_CONGEST_EVT) congested = param->congest.congested;
+}
+
+static void startBluetooth() {
+  BLEDevice::init("inkyFrame");
+  BLEDevice::setMTU(517);
+  BLEDevice::setCustomGattsHandler(gattsEvents);
+  bleServer = BLEDevice::createServer();
+  bleServer->setCallbacks(new Links());
+  BLEService *svc = bleServer->createService(SERVICE_UUID);
+  BLECharacteristic *rx = svc->createCharacteristic(RX_UUID, BLECharacteristic::PROPERTY_WRITE);
+  txChar = svc->createCharacteristic(TX_UUID, BLECharacteristic::PROPERTY_NOTIFY);
+  txChar->addDescriptor(new BLE2902());
+  BLECharacteristic *data = svc->createCharacteristic(DATA_UUID, BLECharacteristic::PROPERTY_WRITE_NR);
+  rx->setCallbacks(new Written('R'));
+  data->setCallbacks(new Written('D'));
+  svc->start();
+  // the service in the advertisement (the app scans for it), the name in the scan response: both do not fit in one
+  BLEAdvertising *adv = BLEDevice::getAdvertising();
+  BLEAdvertisementData advData, scanData;
+  advData.setFlags(0x06);
+  advData.setCompleteServices(BLEUUID(SERVICE_UUID));
+  scanData.setName("inkyFrame");
+  adv->setAdvertisementData(advData);
+  adv->setScanResponseData(scanData);
+  BLEDevice::startAdvertising();
+}
+
+static void drainInbox() {
+  static uint8_t item[520];
+  for (int i = 0; i < 64; i++) {
+    size_t n = xMessageBufferReceive(inbox, item, sizeof(item), 0);
+    if (!n) return;
+    Held held;
+    if (item[0] == 'R') service->onRx(item + 1, n - 1);
+    else if (item[0] == 'D') service->onData(item + 1, n - 1);
+    else service->disconnected();
+  }
+}
+
+// ---------------------------------------------------------------- the hotspot's HTTP server
+static bool tokenOk(httpd_req_t *req) {
+  char got[80] = {0};
+  if (httpd_req_get_hdr_value_str(req, "X-Frame-Token", got, sizeof(got)) != ESP_OK) return false;
+  const std::string &want = hotspot.token;
+  if (strlen(got) != want.size()) return false;
+  uint8_t diff = 0;
+  for (size_t i = 0; i < want.size(); i++) diff |= got[i] ^ want[i];
+  return diff == 0;
+}
+
+static esp_err_t answer(httpd_req_t *req, const char *status, const String &json) {
+  httpd_resp_set_status(req, status);
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, json.c_str(), json.length());
+}
+
+static esp_err_t onPing(httpd_req_t *req) { return answer(req, "200 OK", "{\"ok\":true}"); }
+
+static esp_err_t onPut(httpd_req_t *req) {
+  if (!tokenOk(req)) return answer(req, "403 Forbidden", "{\"e\":\"unpaired\"}");
+  hotspotTouched = millis();
+  size_t size = req->content_len;
+  if (size < 16 || size > photo::FILE_MAX) return answer(req, "400 Bad Request", "{\"e\":\"bad_photo\"}");
+  uint8_t *data = (uint8_t *)ps_malloc(size);
+  if (!data) return answer(req, "500 Internal Server Error", "{\"e\":\"busy\"}");
+  size_t got = 0;
+  int timeouts = 0;
+  while (got < size) {
+    int n = httpd_req_recv(req, (char *)data + got, size - got);
+    if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 5) continue;
+    if (n <= 0) {
+      free(data);
+      return ESP_FAIL;
+    }
+    got += n;
+    hotspotTouched = millis();
+  }
+  std::string ident;
+  bool had = false;
+  const char *err;
+  {
+    Held held;
+    err = service->keep(data, size, ident, had);
+  }
+  free(data);
+  hotspotTouched = millis();
+  if (err) {
+    say("hotspot: a photo was refused (%s)", err);
+    return answer(req, !strcmp(err, "full") ? "507 Insufficient Storage" : "400 Bad Request", String("{\"e\":\"") + err + "\"}");
+  }
+  say("hotspot: photo %s %s", ident.c_str(), had ? "was already here" : "kept");
+  return answer(req, "200 OK", String("{\"id\":\"") + ident.c_str() + "\",\"have\":" + (had ? "true" : "false") + "}");
+}
+
+static esp_err_t onGet(httpd_req_t *req) {
+  if (!tokenOk(req)) return answer(req, "403 Forbidden", "{\"e\":\"unpaired\"}");
+  hotspotTouched = millis();
+  std::string ident = req->uri + strlen("/photo/");
+  size_t q = ident.find('?');
+  if (q != std::string::npos) ident.resize(q);
+  uint8_t *data = nullptr;
+  size_t n = 0;
+  {
+    Held held;
+    if (store->has(ident)) data = store->read(ident, n);
+  }
+  if (!data) return answer(req, "404 Not Found", "{\"e\":\"not_found\"}");
+  httpd_resp_set_type(req, "application/octet-stream");
+  esp_err_t rc = httpd_resp_send(req, (const char *)data, n);
+  free(data);
+  hotspotTouched = millis();
+  return rc;
+}
+
+static bool startHttp() {
+  httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+  cfg.uri_match_fn = httpd_uri_match_wildcard;
+  cfg.stack_size = 10240;
+  cfg.recv_wait_timeout = 10;
+  cfg.send_wait_timeout = 10;
+  cfg.lru_purge_enable = true;
+  if (httpd_start(&http, &cfg) != ESP_OK) return false;
+  httpd_uri_t ping = {"/ping", HTTP_GET, onPing, nullptr};
+  httpd_uri_t put = {"/photo", HTTP_PUT, onPut, nullptr};
+  httpd_uri_t get = {"/photo/*", HTTP_GET, onGet, nullptr};
+  httpd_register_uri_handler(http, &ping);
+  httpd_register_uri_handler(http, &put);
+  httpd_register_uri_handler(http, &get);
+  return true;
+}
+
+// Brings the network up or down when asked; the work is done here, outside the lock, because stopping the
+// HTTP server waits for a request that may be waiting for the lock.
+static void tickHotspot() {
+  bool running = wifiState == "on";
+  if (hotspotWanted && running && millis() - hotspotTouched > HOTSPOT_IDLE * 1000UL) {
+    say("hotspot idle, turning it off");
+    hotspotWanted = false;
+  }
+  if (hotspotWanted && wifiState == "starting") {
+    WiFi.mode(WIFI_AP);
+    bool ok = WiFi.softAP(hotspot.ssid.c_str(), nullptr, 6, 0, 4) && startHttp();   // 192.168.4.1
+    if (ok) {
+      wifiState = "on";
+      hotspotTouched = millis();
+      say("hotspot %s is up", hotspot.ssid.c_str());
+    } else {
+      say("hotspot failed to start");
+      hotspotWanted = false;
+      if (http) httpd_stop(http);
+      http = nullptr;
+      WiFi.softAPdisconnect(true);
+      WiFi.mode(WIFI_OFF);
+      wifiState = "failed";
+    }
+  } else if (!hotspotWanted && (running || wifiState == "starting")) {
+    if (http) httpd_stop(http);
+    http = nullptr;
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_OFF);
+    wifiState = "off";
+    say("hotspot off");
+  }
+}
+
+// ---------------------------------------------------------------- battery gauge (MAX17048 at 0x36)
+static bool wireUp = false;
+static void readBattery() {
+  if (!wireUp) {
+    wireUp = Wire.begin(PIN_SDA, PIN_SCL, 100000);
+    Wire.setTimeOut(20);
+  }
+  Wire.beginTransmission(0x36);
+  Wire.write(0x04);   // SOC: the high byte is whole percent
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x36, 2) != 2) {
+    batteryPercent = -1;
+    return;
+  }
+  int whole = Wire.read();
+  Wire.read();
+  batteryPercent = whole > 100 ? 100 : whole;
+}
+
+// ---------------------------------------------------------------- buttons
+// A press pulls the line to ground; it counts once the line has been low for 30 ms.
+struct Button {
+  int pin;
+  char name;
+  bool down;
+  uint32_t since;
+};
+static Button buttons[4] = {{PIN_SW_A, 'A', false, 0}, {PIN_SW_B, 'B', false, 0}, {PIN_SW_C, 'C', false, 0}, {PIN_SW_D, 'D', false, 0}};
+
+// Button D: held two seconds and let go it opens pairing, held ten seconds it resets the frame.
+// (pi/inkyframe/buttons.py Hold, in milliseconds.)
+struct Hold {
+  static const uint32_t PAIR_HOLD = 2000, RESET_HOLD = 10000, LET_GO = 300;
+  bool isDown = false, isUp = false;
+  uint32_t down = 0, up = 0;
+  void edge(bool pressed, uint32_t now) {
+    if (pressed) {
+      if (!isDown) {
+        isDown = true;
+        down = now;
+      }
+      isUp = false;
+    } else if (isDown && !isUp) {
+      isUp = true;
+      up = now;
+    }
+  }
+  const char *tick(uint32_t now) {
+    if (!isDown) return nullptr;
+    if (isUp) {
+      if (now - up < LET_GO) return nullptr;
+      uint32_t held = up - down;
+      isDown = isUp = false;
+      return held >= PAIR_HOLD ? "pair" : nullptr;
+    }
+    if (now - down >= RESET_HOLD) {
+      isDown = false;   // still down: its release finds nothing to end
+      return "reset";
+    }
+    return nullptr;
+  }
+};
+static Hold holdD;
+
+static void pressed(char name) {
+  say("button %c", name);
+  Held held;
+  if (name == 'A') rotator->step(+1);
+  else if (name == 'B') rotator->step(-1);
+  else if (name == 'C') {
+    JsonDocument doc;
+    doc["paused"] = !store->settings.paused;
+    std::string wrong;
+    store->set(doc.as<JsonObjectConst>(), wrong);
+    say(store->settings.paused ? "paused" : "running again");
+  }
+}
+
+static void pollButtons() {
+  uint32_t now = millis();
+  for (Button &b : buttons) {
+    bool low = digitalRead(b.pin) == 0;
+    if (!low) {
+      if (b.down && b.name == 'D') holdD.edge(false, now);
+      b.down = false;
+      b.since = 0;
+    } else if (!b.down) {
+      if (!b.since) b.since = now ? now : 1;
+      else if (now - b.since >= 30) {
+        b.down = true;
+        if (b.name == 'D') holdD.edge(true, b.since);
+        else pressed(b.name);
+      }
+    }
+  }
+  const char *asked = holdD.tick(now);
+  if (asked && !strcmp(asked, "pair")) {
+    Held held;
+    service->openPairing();
+  } else if (asked) {
+    say("button D held ten seconds: every phone, photo and setting is gone");
+    Held held;
+    service->reset();
+  }
+}
+
+// ---------------------------------------------------------------- the panel's turn
+static Job drawing;
+static uint32_t retryAt = 0;
+
+static void tickPanel() {
+  if (panelDone) {
+    panelDone = false;
+    panelBusy = false;
+    drawGuard = 0;
+    say("panel: %s %s(%s)", drawing.kind == Job::PHOTO ? drawing.id.c_str() : "notice", panelOk ? "drawn " : "FAILED ", panelNote.c_str());
+    Held held;
+    rotator->drawn(drawing, panelOk);
+    if (!panelOk) retryAt = millis() + 60000;
+    return;
+  }
+  if (panelBusy || (int32_t)(millis() - retryAt) < 0) return;
+  Held held;
+  Job job = rotator->decide();
+  if (job.kind == Job::NONE) return;
+  bool ready = false;
+  if (job.kind == Job::NOTICE) {
+    const uint8_t *z;
+    size_t n;
+    if (job.paired) {
+      z = job.portrait ? NOTICE_PHOTOS_PORTRAIT : NOTICE_PHOTOS_LANDSCAPE;
+      n = job.portrait ? sizeof(NOTICE_PHOTOS_PORTRAIT) : sizeof(NOTICE_PHOTOS_LANDSCAPE);
+    } else {
+      z = job.portrait ? NOTICE_PAIR_PORTRAIT : NOTICE_PAIR_LANDSCAPE;
+      n = job.portrait ? sizeof(NOTICE_PAIR_PORTRAIT) : sizeof(NOTICE_PAIR_LANDSCAPE);
+    }
+    ready = photo::inflateFrame(z, n, panelFrame, false);
+  } else {
+    size_t n = 0;
+    uint8_t *data = store->read(job.id, n);
+    ready = data && photo::frame(data, n, panelFrame);
+    if (data) free(data);
+  }
+  if (!ready) {
+    say("panel: could not read %s; trying again in a minute", job.kind == Job::PHOTO ? job.id.c_str() : "the notice");
+    rotator->drawn(job, false);
+    retryAt = millis() + 60000;
+    return;
+  }
+  drawing = job;
+  panelBusy = true;
+  drawGuard = GUARD;
+  say("panel: drawing %s", job.kind == Job::PHOTO ? job.id.c_str() : (job.paired ? "the add-photos screen" : "the pairing screen"));
+  xTaskNotifyGive(panelTask);
+}
+
+// ---------------------------------------------------------------- start
+static void status() {
+  Held held;
+  int64_t due = rotator->nextChange();
+  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s, heap %u, PSRAM %u",
+      store->id.c_str(), store->settings.name.c_str(), (unsigned)store->photos.size(), onCard ? "the card" : "the board's flash",
+      (unsigned long long)(roomLeft() / 1024), store->showing.empty() ? "nothing" : store->showing.c_str(), store->settings.paused ? "paused" : "running",
+      due < 0 ? "none" : String((long)(due - time(nullptr))).c_str(), service->pairingOpen() ? "open" : "closed", wifiState.c_str(),
+      batteryPercent < 0 ? "unknown" : String(batteryPercent).c_str(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
+}
+
+void setup() {
+  digitalWrite(PIN_5V_EN, LOW);
+  pinMode(PIN_5V_EN, OUTPUT);
+  digitalWrite(PIN_5V_EN, LOW);
+  pinMode(PIN_EPD_PWR, OUTPUT);
+  digitalWrite(PIN_EPD_PWR, LOW);
+  linesLow();
+  for (Button &b : buttons) pinMode(b.pin, INPUT);   // the board's 100 k pull-ups hold them high
+  pinMode(PIN_SD_DETECT, INPUT_PULLUP);
+  pinMode(PIN_XIAO_LED, OUTPUT);
+  digitalWrite(PIN_XIAO_LED, HIGH);
+  Serial.begin(115200);
+  uint32_t t0 = millis();
+  while (!Serial && millis() - t0 < 3000) delay(10);
+  bool lastDrawDied = drawGuard == GUARD && esp_reset_reason() != ESP_RST_POWERON;
+  drawGuard = 0;
+  say("inkyFrame %s on the rev E carrier, start: reset reason %d", FRAME_VERSION, (int)esp_reset_reason());
+
+  lock = xSemaphoreCreateRecursiveMutex();
+  static StaticMessageBuffer_t inboxState;
+  const size_t inboxSize = 96 * 1024;
+  inbox = xMessageBufferCreateStatic(inboxSize, (uint8_t *)ps_malloc(inboxSize + 1), &inboxState);
+  panelFrame = (uint8_t *)ps_malloc(photo::FRAME_BYTES);
+  if (!panelFrame) say("NO PSRAM: this firmware needs the XIAO ESP32-S3 Plus");
+
+  say("display rail: %s", powerDisplay() ? "up" : "DID NOT COME UP");
+  SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, -1);
+  startCard();
+  if (!LittleFS.begin(true)) say("the board's flash file system would not start");
+  say("card: %s", cardNote.c_str());
+  readBattery();
+  say("battery gauge: %s", batteryPercent < 0 ? "does not answer (battery level unknown)" : (String(batteryPercent) + " %").c_str());
+
+  store = new Store(board, "/littlefs", onCard ? "/sd/inkyframe" : "/littlefs/photos");
+  store->begin();
+  rotator = new Rotator(*store, board);
+  service = new Service(*store, *rotator, board, "esp32");
+  service->begin();
+
+  xTaskCreatePinnedToCore(panelLoop, "panel", 6144, nullptr, 2, &panelTask, 1);
+  startBluetooth();
+  say("Bluetooth: advertising as inkyFrame");
+  if (lastDrawDied) {
+    say("the last redraw ended in a reset: waiting a minute before drawing again");
+    retryAt = millis() + 60000;
+  }
+  status();
+}
+
+void loop() {
+  static uint32_t lastBattery = 0, lastStatus = 0;
+  pollButtons();
+  drainInbox();
+  tickHotspot();
+  tickPanel();
+  if (millis() - lastBattery > 60000) {
+    lastBattery = millis();
+    readBattery();
+  }
+  if (millis() - lastStatus > 300000) {
+    lastStatus = millis();
+    status();
+  }
+  digitalWrite(PIN_XIAO_LED, service->pairingOpen() ? LOW : HIGH);
+  while (Serial.available()) {
+    int c = Serial.read();
+    if (c == 's') status();
+    else if (c == 'p') {
+      Held held;
+      service->openPairing();
+    } else if (c == 'r') {
+      say("restarting");
+      Serial.flush();
+      delay(100);
+      ESP.restart();
+    }
+  }
+  delay(5);
+}

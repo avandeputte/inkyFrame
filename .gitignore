@@ -8,3 +8,4 @@ DerivedData/
 build/
 App/Info.plist
 App/inkyFrame.entitlements
+.pio/
