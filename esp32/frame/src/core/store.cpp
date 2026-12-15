@@ -23,13 +23,30 @@ bool readFile(const std::string &path, std::string &out) {
   return true;
 }
 
+// Photo files go to and from the card in small pieces through a buffer in the chip's own RAM: whole-file
+// transfers straight between the card and PSRAM failed on the rev E board, small ones did not.
+static uint8_t bounce[4096];
+
+static size_t readAll(FILE *f, uint8_t *out, size_t n) {
+  size_t done = 0;
+  while (done < n) {
+    size_t step = n - done > sizeof(bounce) ? sizeof(bounce) : n - done;
+    size_t got = fread(bounce, 1, step, f);
+    memcpy(out + done, bounce, got);
+    done += got;
+    if (got != step) break;
+  }
+  return done;
+}
+
 static bool writeAll(const std::string &path, const uint8_t *data, size_t n) {
   FILE *f = fopen(path.c_str(), "wb");
   if (!f) return false;
   size_t done = 0;
   while (done < n) {
-    size_t step = n - done > 16384 ? 16384 : n - done;
-    size_t wrote = fwrite(data + done, 1, step, f);
+    size_t step = n - done > sizeof(bounce) ? sizeof(bounce) : n - done;
+    memcpy(bounce, data + done, step);
+    size_t wrote = fwrite(bounce, 1, step, f);
     if (wrote != step) break;
     done += wrote;
   }
@@ -256,7 +273,7 @@ uint8_t *Store::read(const std::string &ident, size_t &n) const {
   long size = ftell(f);
   fseek(f, 0, SEEK_SET);
   uint8_t *data = size > 0 && (size_t)size <= photo::FILE_MAX ? env_.bigAlloc(size) : nullptr;
-  if (data && fread(data, 1, size, f) != (size_t)size) {
+  if (data && readAll(f, data, size) != (size_t)size) {
     env_.bigFree(data);
     data = nullptr;
   }
@@ -275,7 +292,7 @@ long Store::part(const std::string &ident, size_t start, size_t length, std::vec
     fseek(f, start, SEEK_SET);
     size_t want = (size_t)size - start < length ? (size_t)size - start : length;
     out.resize(want);
-    out.resize(fread(out.data(), 1, want, f));
+    out.resize(readAll(f, out.data(), want));
   }
   fclose(f);
   return size;
@@ -298,7 +315,7 @@ Store::AddResult Store::add(const uint8_t *data, size_t n, uint8_t *scratch, std
     FILE *f = fopen(temp.c_str(), "rb");
     uint8_t *back = f ? env_.bigAlloc(n) : nullptr;
     if (back) {
-      got = fread(back, 1, n, f);
+      got = readAll(f, back, n);
       if (got == n) tempId = photo::id(back, n);
       env_.bigFree(back);
     }

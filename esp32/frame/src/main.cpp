@@ -621,14 +621,12 @@ static void tickHotspot() {
       if (http) httpd_stop(http);
       http = nullptr;
       WiFi.softAPdisconnect(true);
-      WiFi.mode(WIFI_OFF);
       wifiState = "failed";
     }
   } else if (!hotspotWanted && (running || wifiState == "starting")) {
     if (http) httpd_stop(http);
     http = nullptr;
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
+    WiFi.softAPdisconnect(true);   // the radio stays initialised: taking Wi-Fi down fully next to Bluetooth timed out
     wifiState = "off";
     say("hotspot off");
   }
