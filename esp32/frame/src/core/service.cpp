@@ -496,6 +496,8 @@ void Service::message(const uint8_t *body, size_t n, bool encrypted) {
     err = "unpaired";
   }
 
+  if (err) logLine(env_, "%s: %s", command.c_str(), err);
+  else if (command != "status") logLine(env_, "%s", command.c_str());
   std::string out;
   if (err) {
     out = errorReply(ident, err);

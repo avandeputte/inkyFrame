@@ -287,8 +287,26 @@ Store::AddResult Store::add(const uint8_t *data, size_t n, uint8_t *scratch, std
   if (n > photo::FILE_MAX || !photo::frame(data, n, scratch)) return BAD_PHOTO;
   if (n > free()) return FULL;
   std::string temp = path(ident) + ".part";
-  if (!writeAll(temp, data, n) || !replaceFile(temp, path(ident))) {
+  if (!writeAll(temp, data, n)) {
     ::remove(temp.c_str());
+    return FAILED;
+  }
+  // read it back before it counts: a card that garbles a write must not leave a photo that cannot be shown
+  size_t got = 0;
+  std::string tempId;
+  {
+    FILE *f = fopen(temp.c_str(), "rb");
+    uint8_t *back = f ? env_.bigAlloc(n) : nullptr;
+    if (back) {
+      got = fread(back, 1, n, f);
+      if (got == n) tempId = photo::id(back, n);
+      env_.bigFree(back);
+    }
+    if (f) fclose(f);
+  }
+  if (tempId != ident || !replaceFile(temp, path(ident))) {
+    ::remove(temp.c_str());
+    logLine(env_, "photo %s did not read back right after writing it", ident.c_str());
     return FAILED;
   }
   photos.push_back({ident, env_.now(), (uint32_t)n});

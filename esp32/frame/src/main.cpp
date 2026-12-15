@@ -119,7 +119,7 @@ static void startCard() {
   delay(250);
   uint8_t pdrv = 0xFF;
   for (int tries = 0; tries < 3 && pdrv == 0xFF; tries++) {
-    pdrv = sdcard_init(PIN_SD_CS, &SPI, 10000000);
+    pdrv = sdcard_init(PIN_SD_CS, &SPI, 4000000);   // the lines also run to the display: no faster
     if (pdrv == 0xFF) break;
     ff_disk_initialize(pdrv);
     if (sdcard_type(pdrv) == CARD_NONE) {
@@ -389,6 +389,7 @@ struct Board : Env {
     if (!txChar || bleServer->getConnectedCount() == 0) return;
     uint32_t t = ::millis();
     while (congested && ::millis() - t < 2000) vTaskDelay(2);
+    if (::millis() - t > 200) say("Bluetooth: waited %lu ms for the link to take a notification", (unsigned long)(::millis() - t));
     txChar->setValue((uint8_t *)fragment, n);
     txChar->notify();
     static uint8_t sent = 0;
@@ -569,7 +570,11 @@ static esp_err_t onGet(httpd_req_t *req) {
     Held held;
     if (store->has(ident)) data = store->read(ident, n);
   }
-  if (!data) return answer(req, "404 Not Found", "{\"e\":\"not_found\"}");
+  if (!data) {
+    say("hotspot: photo %s asked for, not here", ident.c_str());
+    return answer(req, "404 Not Found", "{\"e\":\"not_found\"}");
+  }
+  say("hotspot: sending photo %s", ident.c_str());
   httpd_resp_set_type(req, "application/octet-stream");
   esp_err_t rc = httpd_resp_send(req, (const char *)data, n);
   free(data);
@@ -797,8 +802,9 @@ static void tickPanel() {
     if (data) free(data);
   }
   if (!ready) {
-    say("panel: could not read %s; trying again in a minute", job.kind == Job::PHOTO ? job.id.c_str() : "the notice");
+    say("panel: could not read %s; trying the next one in a minute", job.kind == Job::PHOTO ? job.id.c_str() : "the notice");
     rotator->drawn(job, false);
+    if (job.kind == Job::PHOTO) rotator->step(+1);
     retryAt = millis() + 60000;
     return;
   }
