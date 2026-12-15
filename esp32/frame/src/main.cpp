@@ -925,7 +925,7 @@ static void drainInbox(uint32_t waitMs) {
     size_t n = xMessageBufferReceive(inbox, item, sizeof(item), i ? 0 : pdMS_TO_TICKS(waitMs));
     if (!n) return;
     work();
-    lastActive = millis();
+    if (item[0] != 'X') lastActive = millis();   // a phone that leaves is not a phone that asks
     Held held;
     if (item[0] == 'R') service->onRx(item + 1, n - 1);
     else if (item[0] == 'D') service->onData(item + 1, n - 1);
@@ -1350,15 +1350,18 @@ static void nap(int64_t seconds) {
 static void tickSleep(bool now = false) {
   uint32_t ms = millis();
   bool linked = bleServer && bleServer->getConnectedCount() != 0;
-  bool busy = panelBusy || panelDone || wifiState != "off" || hotspotWanted || service->pairingOpen();
-  for (Button &b : buttons) busy = busy || digitalRead(b.pin) == 0;
-  if (busy) {
-    lastActive = ms;
+  // Somebody is using the frame: the radio's time starts over. A redraw is not that. (It was counted once,
+  // and with a change every five minutes the frame then never slept again after one button press.)
+  bool used = wifiState != "off" || hotspotWanted || service->pairingOpen();
+  for (Button &b : buttons) used = used || digitalRead(b.pin) == 0;
+  if (used) lastActive = ms;
+  if (used || panelBusy || panelDone) {
     if (now) say("not sleeping: the panel, the hotspot, pairing or a button is busy");
     return;
   }
   if (!now) {
-    if (reachable && ms - lastActive < (linked ? AWAKE_LINKED : AWAKE_FOR)) return;
+    // signed: another task may have set lastActive a moment after ms was read
+    if (reachable && (int32_t)(ms - lastActive) < (int32_t)(linked ? AWAKE_LINKED : AWAKE_FOR)) return;
     if (Serial.isPlugged()) {
       if (reachable) radioOff();
       return;
