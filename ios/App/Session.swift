@@ -234,6 +234,11 @@ final class Session: ObservableObject {
         let hang = settings.hang
         if let image = Pictures.get(id, hang) { return image }
         if let backup, let image = UIImage(contentsOfFile: Backups.picture(id, in: backup.folder).path) { return image }
+        // a photo that any backup on this phone holds, such as one just restored from it, is drawn from that file
+        if let kept = await Self.fromBackups(id, hang: hang) {
+            Pictures.put(id, hang, kept)
+            return UIImage(data: kept)
+        }
         guard state == .ready, sending == nil else { return nil }
         let fetched = try? await link.fetch(photo: id, progress: { got, size in
             progress(Double(got) / Double(max(size, 1)))
@@ -248,6 +253,19 @@ final class Session: ObservableObject {
         return UIImage(data: picture)
     }
 
+    /// The picture of a photo, made from the photo file that some backup on this phone holds. Nil when none does.
+    private static func fromBackups(_ id: String, hang: Hang) async -> Data? {
+        let folders = Backups.all().map(\.folder)
+        return await Task.detached(priority: .userInitiated) { () -> Data? in
+            for folder in folders {
+                guard let file = try? Data(contentsOf: Backups.file(id, in: folder)), PhotoFile.id(of: file) == id,
+                      let frame = PhotoFile.panel(of: file) else { continue }
+                return Picture.jpeg(frame: frame, hang: hang)
+            }
+            return nil
+        }.value
+    }
+
     // MARK: sending photos
 
     /// Sends photos over the frame's own Wi-Fi, one photo or many. Only what the Wi-Fi did not manage goes over
@@ -255,6 +273,15 @@ final class Session: ObservableObject {
     func send(_ items: [Prepared]) async {
         guard !items.isEmpty, sending == nil else { return }
         for item in items { Thumbnails.put(item.id, item.thumbnail) }
+        // their full-size pictures too, while the phone has the photos at hand: opening one never waits for the frame
+        let hang = settings.hang
+        Task.detached(priority: .utility) {
+            for item in items {
+                if let frame = PhotoFile.panel(of: item.file), let picture = Picture.jpeg(frame: frame, hang: hang) {
+                    Pictures.put(item.id, hang, picture)
+                }
+            }
+        }
         UIApplication.shared.isIdleTimerDisabled = true
         defer {
             UIApplication.shared.isIdleTimerDisabled = false
