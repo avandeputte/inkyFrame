@@ -5,6 +5,7 @@
 //   J      the panel is free: what does it draw (it is then drawn)        N     next change
 //   G json store.set                      C s    store.changed              Z m   store.tz
 //   L      store state as JSON            X      restart from what is on disk
+//   S      sleep and wake: restart, the panel still showing what it did
 // Each command answers with zero or more lines and then a line ".". Fragments for TX come as "F hex".
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,6 +119,10 @@ int main(int argc, char **argv) {
       } else {
         printf("J NONE\n");
       }
+    } else if (c == 'S') {   // sleep and wake: all is built again from disk, and the panel still shows what it did
+      std::string panel = rotator->onPanel();
+      start();
+      rotator->assumeOnPanel(panel);
     } else if (c == 'N') {
       printf("N %lld\n", (long long)rotator->nextChange());
     } else if (c == 'G') {

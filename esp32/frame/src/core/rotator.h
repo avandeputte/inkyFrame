@@ -28,6 +28,11 @@ class Rotator {
   int64_t nextChange(int64_t now) const;
   int64_t nextChange() const { return nextChange(env_.now()); }
 
+  // What the panel shows, to carry across a sleep: the picture stays on the panel with the power off, so
+  // a frame that wakes knows it and does not draw the same photo again.
+  const std::string &onPanel() const { return onPanel_; }
+  void assumeOnPanel(const std::string &key) { onPanel_ = key; }
+
   Job decide();                          // NONE when the panel is right as it is
   void drawn(const Job &job, bool ok);   // the panel is done with a job
 

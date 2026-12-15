@@ -31,7 +31,7 @@ struct FrameView: View {
         Group {
             switch session.state {
             case .connecting:
-                ProgressView("Connecting…")
+                Connecting()
             case .offline(let reason):
                 ContentUnavailableView {
                     Label("Not connected", systemImage: "antenna.radiowaves.left.and.right.slash")
@@ -314,6 +314,29 @@ struct BatteryLabel: View {
         case ..<63: return "battery.50percent"
         case ..<88: return "battery.75percent"
         default: return "battery.100percent"
+        }
+    }
+}
+
+/// Shown while the app reaches for the frame. A frame on a battery has its radio off until a button is pressed,
+/// so after a few seconds the screen says so.
+private struct Connecting: View {
+    @State private var slow = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ProgressView("Connecting…")
+            if slow {
+                Text("A frame on a battery sleeps between photos. Press any button on the frame to wake it.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+            }
+        }
+        .task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            withAnimation { slow = true }
         }
     }
 }

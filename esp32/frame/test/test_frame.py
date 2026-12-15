@@ -497,3 +497,23 @@ def test_redraw_draws_the_same_photo_again(frame):
     assert frame.draw() == "NONE"
     frame.cmd("Y")
     assert frame.draw().startswith("PHOTO " + photo.photo_id(data))
+
+
+def test_a_frame_that_slept_draws_only_when_a_change_is_due(frame):
+    ids = []
+    for n in (31, 32):
+        data = picture(n)
+        frame.cmd("K " + data.hex())
+        ids.append(photo.photo_id(data))
+    assert frame.draw().split()[1] == ids[0]
+    now = 1_800_000_000
+    frame.cmd("S")  # asleep and awake again before the hour is over: the panel is right as it is
+    assert frame.draw() == "NONE"
+    assert int(frame.cmd("N")[0][2:]) == now + 60 * 60
+    frame.cmd("T %d" % (now + 60 * 60 + 1))
+    frame.cmd("S")  # woken by the clock when the change is due
+    assert frame.draw().split()[1] == ids[1]
+    frame.cmd("S")
+    assert frame.draw() == "NONE"
+    frame.cmd("X")  # a start from nothing does not know what the panel shows
+    assert frame.draw().split()[1] == ids[1]

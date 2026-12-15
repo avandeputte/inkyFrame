@@ -4,13 +4,19 @@
 // iPhone app works with either. The frame's logic is in src/core and is tested on a computer (test/). This
 // file is the board: the panel, Bluetooth, the Wi-Fi hotspot with its HTTP server, the card, the buttons.
 //
-// This first version stays awake and reachable all the time (no deep sleep yet).
+// It runs on a battery, so it sleeps: the radio is off until a button is pressed, and between photo changes
+// the whole board is in deep sleep with the display rail off. The clock wakes it for the next change (it
+// draws and sleeps again, radio off); any button wakes it sooner and turns Bluetooth on, for five minutes
+// after the last press or the last word from a phone (thirty with a phone connected). The press that
+// wakes it counts: A next photo, B the one before, C pause, D nothing but the waking. With a computer on
+// the XIAO's USB socket it stays awake, so that it can be flashed and read.
 //
 // Photos live on the microSD card when a FAT32 card is in the slot (folder inkyframe), otherwise in the
 // board's own flash (room for a few dozen). Settings and paired phones are always in the board's flash.
 //
 // Over the XIAO's USB port (115200) it logs what it does; send "s" for a status line, "p" to open pairing
-// (as holding button D for two seconds), "r" to restart.
+// (as holding button D for two seconds), "b" for Bluetooth on (as a button press), "n" for the next photo,
+// "z" to sleep now, "Z" to sleep for half a minute, "r" to restart.
 //
 // It never switches the 5 V output on: that output feeds the XIAO's own USB socket.
 
@@ -32,6 +38,8 @@
 #include "core/service.h"
 #include "core/store.h"
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
+#include "esp_sleep.h"
 #include "esp_system.h"
 #include "ff.h"
 #include "freertos/message_buffer.h"
@@ -494,7 +502,8 @@ static void linesLow() {
 
 // The display rail feeds the panel, the card and the I2C pull-ups. It is switched off and emptied first
 // (440 uF and no discharge path), so that a card that was half powered starts clean, then on for good.
-static bool powerDisplay() {
+static const uint32_t RAIL_EMPTY_MS = 3000;
+static bool powerDisplay(bool emptied) {
   linesLow();
   pinMode(PIN_EPD_PWR, OUTPUT);
   digitalWrite(PIN_EPD_PWR, LOW);
@@ -504,7 +513,8 @@ static bool powerDisplay() {
   digitalWrite(PIN_SCL, LOW);
   uint32_t t = millis();
   while (digitalRead(PIN_BUSY) && millis() - t < 8000) delay(20);
-  delay(3000);
+  // a frame that wakes from its sleep emptied the rail before it slept, and nothing has fed it since
+  delay(emptied && millis() - t < 20 ? 50 : RAIL_EMPTY_MS);
   pinMode(PIN_SDA, INPUT);
   pinMode(PIN_SCL, INPUT);
   digitalWrite(PIN_EPD_PWR, HIGH);
@@ -742,6 +752,25 @@ static Store *store;
 static Rotator *rotator;
 static Service *service;
 
+// ---------------------------------------------------------------- awake, asleep
+// The radio is off until a button is pressed. A press starts Bluetooth; the frame then stays up while it
+// is used and for a while after. With the radio off the frame sleeps whenever it has nothing to draw: the
+// clock wakes it for the next change, a button wakes it sooner. (tickSleep, further down.)
+static bool reachable = false;            // Bluetooth is on: a phone can find the frame
+static volatile uint32_t lastActive = 0;  // millis of the last press, of the last thing a phone did
+static void reach();
+
+// Kept through a sleep and a restart, not through a power cut.
+struct Naps {
+  uint32_t mark;
+  uint32_t byClock, byButton;   // times woken
+  uint32_t asleep, awake;       // seconds, since the power came on
+  int64_t sleptAt;
+  char onPanel[48];             // what the panel shows: it keeps its picture with the power off
+};
+RTC_NOINIT_ATTR Naps naps;
+const uint32_t NAP_MARK = 0x51EE9A01;
+
 // ---------------------------------------------------------------- pace
 // The processor runs at 80 MHz, the least Bluetooth allows, and at 240 MHz only while there is work: a phone
 // talking, the frame's Wi-Fi up, a photo being unpacked for the panel. Waiting costs about a third as much.
@@ -808,7 +837,10 @@ static void advertise(bool fast) {
 }
 
 struct Links : BLEServerCallbacks {
-  void onConnect(BLEServer *s) override { say("Bluetooth: a phone connected"); }
+  void onConnect(BLEServer *s) override {
+    lastActive = millis();
+    say("Bluetooth: a phone connected");
+  }
   void onDisconnect(BLEServer *s) override {
     say("Bluetooth: the phone went away");
     post('X', nullptr, 0);
@@ -846,7 +878,29 @@ static void startBluetooth() {
   advertise(true);
 }
 
+static void reach() {
+  lastActive = millis();
+  if (reachable) return;
+  reachable = true;
+  if (!bleServer) startBluetooth();
+  else advertise(true);
+  say("Bluetooth: on, advertising as inkyFrame");
+}
+
+// With a computer on the USB socket the frame does not sleep: the radio alone goes off again.
+static void radioOff() {
+  reachable = false;
+  BLEDevice::getAdvertising()->stop();
+  if (bleServer->getConnectedCount()) bleServer->disconnect(bleServer->getConnId());
+  say("Bluetooth: off again until a button is pressed");
+}
+
 static void tickAdvertising() {
+  if (!reachable) {
+    if (advKick && bleServer) BLEDevice::getAdvertising()->stop();   // the phone that was sent away has gone
+    advKick = false;
+    return;
+  }
   if (bleServer->getConnectedCount() != 0) {
     advKick = false;
     return;
@@ -867,6 +921,7 @@ static void drainInbox(uint32_t waitMs) {
     size_t n = xMessageBufferReceive(inbox, item, sizeof(item), i ? 0 : pdMS_TO_TICKS(waitMs));
     if (!n) return;
     work();
+    lastActive = millis();
     Held held;
     if (item[0] == 'R') service->onRx(item + 1, n - 1);
     else if (item[0] == 'D') service->onData(item + 1, n - 1);
@@ -1111,6 +1166,7 @@ static void pressed(char name) {
   say("button %c", name);
   advKick = true;
   work();
+  reach();
   Held held;
   if (name == 'A') rotator->step(+1);
   else if (name == 'B') rotator->step(-1);
@@ -1135,8 +1191,12 @@ static void pollButtons() {
       if (!b.since) b.since = now ? now : 1;
       else if (now - b.since >= 30) {
         b.down = true;
-        if (b.name == 'D') holdD.edge(true, b.since);
-        else pressed(b.name);
+        if (b.name == 'D') {
+          say("button D");
+          advKick = true;
+          reach();
+          holdD.edge(true, b.since);
+        } else pressed(b.name);
       }
     }
   }
@@ -1154,6 +1214,7 @@ static void pollButtons() {
 // ---------------------------------------------------------------- the panel's turn
 static Job drawing;
 static uint32_t retryAt = 0;
+static int drawsFailed = 0;   // in a row
 
 static void tickPanel() {
   if (panelDone) {
@@ -1163,7 +1224,11 @@ static void tickPanel() {
     say("panel: %s %s(%s)", drawing.kind == Job::PHOTO ? drawing.id.c_str() : "notice", panelOk ? "drawn " : "FAILED ", panelNote.c_str());
     Held held;
     rotator->drawn(drawing, panelOk);
-    if (!panelOk) retryAt = millis() + 60000;
+    if (panelOk) drawsFailed = 0;
+    else {
+      drawsFailed++;
+      retryAt = millis() + 60000;
+    }
     return;
   }
   if (panelBusy || (int32_t)(millis() - retryAt) < 0) return;
@@ -1200,6 +1265,7 @@ static void tickPanel() {
     say("panel: trying %s in a minute", job.kind == Job::PHOTO ? "the next photo" : "again");
     rotator->drawn(job, false);
     if (job.kind == Job::PHOTO) rotator->skip(job.id);
+    drawsFailed++;
     retryAt = millis() + 60000;
     return;
   }
@@ -1215,27 +1281,127 @@ static void tickPanel() {
   xTaskNotifyGive(panelTask);
 }
 
+// ---------------------------------------------------------------- sleep
+static const uint32_t AWAKE_FOR = 5 * 60 * 1000;      // after a press or a phone's last word, no phone connected
+static const uint32_t AWAKE_LINKED = 30 * 60 * 1000;  // the same with a phone connected and saying nothing
+static const uint64_t BUTTON_PINS = (1ULL << PIN_SW_A) | (1ULL << PIN_SW_B) | (1ULL << PIN_SW_C) | (1ULL << PIN_SW_D);
+
+// Deep sleep: only the clock and the four button lines stay alive. The display rail goes off, and is
+// emptied first so that the card starts clean at the next wake. seconds < 0: until a button is pressed.
+// The frame starts from the top when it wakes (setup).
+static void nap(int64_t seconds) {
+  Held held;
+  if (seconds < 0) say("sleeping until a button is pressed");
+  else say("sleeping for %ld s, until the next change; a button wakes it sooner", (long)seconds);
+  if (bleServer) {
+    BLEDevice::getAdvertising()->stop();
+    if (bleServer->getConnectedCount()) {
+      bleServer->disconnect(bleServer->getConnId());
+      delay(200);
+    }
+  }
+  naps.mark = NAP_MARK;
+  strlcpy(naps.onPanel, rotator->onPanel().c_str(), sizeof(naps.onPanel));
+  naps.sleptAt = time(nullptr);
+  naps.awake += millis() / 1000;
+  if (Serial.isPlugged()) {
+    Serial.flush();
+    delay(50);
+  }
+  SPI.end();
+  if (wireUp) Wire.end();
+  linesLow();
+  digitalWrite(PIN_EPD_PWR, LOW);
+  pinMode(PIN_SDA, OUTPUT);
+  pinMode(PIN_SCL, OUTPUT);
+  digitalWrite(PIN_SDA, LOW);
+  digitalWrite(PIN_SCL, LOW);
+  delay(RAIL_EMPTY_MS);
+  pinMode(PIN_SDA, INPUT);
+  pinMode(PIN_SCL, INPUT);
+  gpio_hold_en((gpio_num_t)PIN_EPD_PWR);   // the display rail stays off; the 5 V enable has its own pull-down
+  // a pressed button pulls its line low; on this chip the mode named "all low" wakes on any one of them
+  esp_sleep_enable_ext1_wakeup(BUTTON_PINS, ESP_EXT1_WAKEUP_ALL_LOW);
+  if (seconds >= 0) esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
+  esp_deep_sleep_start();
+}
+
+// Sleeps when there is nothing to do. now = true: the serial command z, which does not wait for the radio's
+// time to run out and sleeps with a computer attached.
+static void tickSleep(bool now = false) {
+  uint32_t ms = millis();
+  bool linked = bleServer && bleServer->getConnectedCount() != 0;
+  bool busy = panelBusy || panelDone || wifiState != "off" || hotspotWanted || service->pairingOpen();
+  for (Button &b : buttons) busy = busy || digitalRead(b.pin) == 0;
+  if (busy) {
+    lastActive = ms;
+    if (now) say("not sleeping: the panel, the hotspot, pairing or a button is busy");
+    return;
+  }
+  if (!now) {
+    if (reachable && ms - lastActive < (linked ? AWAKE_LINKED : AWAKE_FOR)) return;
+    if (Serial.isPlugged()) {
+      if (reachable) radioOff();
+      return;
+    }
+  }
+  int64_t seconds = -1;
+  {
+    Held held;
+    int64_t due = rotator->nextChange();
+    if (due >= 0) seconds = due - (int64_t)time(nullptr) + 1;
+  }
+  if ((int32_t)(retryAt - ms) > 0) {
+    // a draw that failed is tried again a minute later, awake. After three in a row (a card that has gone,
+    // say) the frame sleeps all the same, and tries again in a quarter of an hour.
+    if (drawsFailed < 3) {
+      if (now) say("not sleeping: a draw that failed is about to be tried again");
+      return;
+    }
+    nap(seconds < 900 ? 900 : seconds);
+  }
+  if (seconds >= 0 && seconds < 20) {   // too close to be worth it: the loop draws it
+    if (now) say("not sleeping: the next change is %ld s away", (long)seconds);
+    return;
+  }
+  nap(seconds);
+}
+
 // ---------------------------------------------------------------- start
 static void status() {
   Held held;
   int64_t due = rotator->nextChange();
-  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s (%+.1f %% an hour), processor %u MHz, advertising %s, heap %u, PSRAM %u, card commands tried again %u, given up %u",
+  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s (%+.1f %% an hour), processor %u MHz, Bluetooth %s, woken %u times by the clock and %u by a button, asleep %u s, awake %u s, heap %u, PSRAM %u, card commands tried again %u, given up %u",
       store->id.c_str(), store->settings.name.c_str(), (unsigned)store->photos.size(), onCard ? "the card" : "the board's flash",
       (unsigned long long)(roomLeft() / 1024), store->showing.empty() ? "nothing" : store->showing.c_str(), store->settings.paused ? "paused" : "running",
       due < 0 ? "none" : String((long)(due - time(nullptr))).c_str(), service->pairingOpen() ? "open" : "closed", wifiState.c_str(),
       batteryPercent < 0 ? "unknown" : String(batteryPercent).c_str(), batteryRate, (unsigned)getCpuFrequencyMhz(),
-      bleServer && bleServer->getConnectedCount() ? "off (a phone is connected)" : advFast ? "quick" : "slow", (unsigned)ESP.getFreeHeap(),
+      !reachable ? "off" : bleServer->getConnectedCount() ? "on, a phone is connected" : advFast ? "on, advertising quickly" : "on, advertising slowly",
+      (unsigned)naps.byClock, (unsigned)naps.byButton, (unsigned)naps.asleep, (unsigned)(naps.awake + millis() / 1000), (unsigned)ESP.getFreeHeap(),
       (unsigned)ESP.getFreePsram(), (unsigned)cardRetries, (unsigned)cardGaveUp);
 }
 
 void setup() {
+  esp_sleep_wakeup_cause_t woke = esp_sleep_get_wakeup_cause();
+  uint64_t wokeBy = woke == ESP_SLEEP_WAKEUP_EXT1 ? esp_sleep_get_ext1_wakeup_status() : 0;
+  if (naps.mark != NAP_MARK) {   // the power came on
+    memset(&naps, 0, sizeof(naps));
+    naps.mark = NAP_MARK;
+    woke = ESP_SLEEP_WAKEUP_UNDEFINED;
+  }
+  bool slept = woke == ESP_SLEEP_WAKEUP_TIMER || woke == ESP_SLEEP_WAKEUP_EXT1;
   digitalWrite(PIN_5V_EN, LOW);
   pinMode(PIN_5V_EN, OUTPUT);
   digitalWrite(PIN_5V_EN, LOW);
   pinMode(PIN_EPD_PWR, OUTPUT);
   digitalWrite(PIN_EPD_PWR, LOW);
+  gpio_hold_dis((gpio_num_t)PIN_EPD_PWR);   // held low through a sleep
   linesLow();
-  for (Button &b : buttons) pinMode(b.pin, INPUT);   // the board's 100 k pull-ups hold them high
+  for (Button &b : buttons) {
+    rtc_gpio_hold_dis((gpio_num_t)b.pin);   // the sleep had them as its wake lines
+    rtc_gpio_deinit((gpio_num_t)b.pin);
+    pinMode(b.pin, INPUT);   // the board's 100 k pull-ups hold them high
+  }
   pinMode(PIN_SD_DETECT, INPUT_PULLUP);
   pinMode(PIN_XIAO_LED, OUTPUT);
   digitalWrite(PIN_XIAO_LED, HIGH);
@@ -1245,7 +1411,8 @@ void setup() {
   while (!Serial && millis() - t0 < 3000 && (Serial.isPlugged() || millis() - t0 < 300)) delay(10);
   bool lastDrawDied = drawGuard == GUARD && esp_reset_reason() != ESP_RST_POWERON;
   drawGuard = 0;
-  say("inkyFrame %s on the rev E carrier, start: reset reason %d", FRAME_VERSION, (int)esp_reset_reason());
+  say("inkyFrame %s on the rev E carrier, start: reset reason %d%s", FRAME_VERSION, (int)esp_reset_reason(),
+      woke == ESP_SLEEP_WAKEUP_TIMER ? ", woken by the clock" : woke == ESP_SLEEP_WAKEUP_EXT1 ? ", woken by a button" : "");
 
   lock = xSemaphoreCreateRecursiveMutex();
   static StaticMessageBuffer_t inboxState;
@@ -1254,7 +1421,7 @@ void setup() {
   panelFrame = (uint8_t *)ps_malloc(photo::FRAME_BYTES);
   if (!panelFrame) say("NO PSRAM: this firmware needs the XIAO ESP32-S3 Plus");
 
-  say("display rail: %s", powerDisplay() ? "up" : "DID NOT COME UP");
+  say("display rail: %s", powerDisplay(slept) ? "up" : "DID NOT COME UP");
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, -1);
   driveLines(LINE_DRIVE);
   startCard();
@@ -1270,8 +1437,35 @@ void setup() {
   service->begin();
 
   xTaskCreatePinnedToCore(panelLoop, "panel", 6144, nullptr, 2, &panelTask, 1);
-  startBluetooth();
-  say("Bluetooth: advertising as inkyFrame");
+  if (slept) {
+    rotator->assumeOnPanel(naps.onPanel);   // the picture is still there: nothing to draw until a change is due
+    int64_t was = (int64_t)time(nullptr) - naps.sleptAt;
+    if (was > 0) naps.asleep += (uint32_t)was;
+    if (woke == ESP_SLEEP_WAKEUP_TIMER) naps.byClock++;
+    else naps.byButton++;
+  }
+  if (woke == ESP_SLEEP_WAKEUP_EXT1) {
+    // the press that woke the frame counts as a press: A and B change the photo, C pauses, D only wakes
+    // (and may be the start of a hold)
+    bool known = false;
+    for (Button &b : buttons) {
+      if (!(wokeBy & (1ULL << b.pin))) continue;
+      known = true;
+      bool still = digitalRead(b.pin) == 0;
+      if (b.name == 'D') {
+        say("button D");
+        reach();
+        if (still) {
+          b.down = true;
+          holdD.edge(true, 0);
+        }
+      } else {
+        b.down = still;
+        pressed(b.name);
+      }
+    }
+    if (!known) reach();
+  }
   if (lastDrawDied) {
     say("the last redraw ended in a reset: waiting a minute before drawing again");
     retryAt = millis() + 60000;
@@ -1286,6 +1480,7 @@ void loop() {
   tickPanel();
   tickAdvertising();
   tickPace();
+  tickSleep();
   static bool printShown = store->settings.batteryText;
   if (store->settings.batteryText != printShown) {   // the setting was changed: show it, or take it away, now
     printShown = store->settings.batteryText;
@@ -1303,8 +1498,19 @@ void loop() {
   digitalWrite(PIN_XIAO_LED, service->pairingOpen() ? LOW : HIGH);
   while (Serial.available()) {
     int c = Serial.read();
-    work();
+    if (c != 's') work();
     if (c == 's') status();
+    else if (c == 'b') reach();       // as a button press does: Bluetooth on
+    else if (c == 'z') tickSleep(true);   // sleep now, computer or not
+    else if (c == 'Z') {                  // sleep for half a minute, to see the clock wake the frame
+      if (panelBusy || wifiState != "off") say("not sleeping: the panel or the hotspot is busy");
+      else nap(30);
+    }
+    else if (c == 'n') {                  // the next photo, as button A but without the radio
+      say("next photo, asked over the serial line");
+      Held held;
+      rotator->step(+1);
+    }
     else if (c == 'c') {
       Held held;
       cardProbe("asked");
@@ -1322,6 +1528,7 @@ void loop() {
       say("card lines: drive strength %c", c);
     }
     else if (c == 'p') {
+      reach();
       Held held;
       service->openPairing();
     } else if (c == 'r') {

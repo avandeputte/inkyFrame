@@ -12,6 +12,7 @@ struct FrameError: LocalizedError {
         case "full": return "The frame's storage is full."
         case "bad_photo", "bad_size", "bad_hash": return "The photo did not arrive whole. Try again."
         case "timeout": return "The frame did not answer."
+        case "unreachable": return "The frame was not found. A frame on a battery sleeps between photos: press any button on it, then try again."
         case "disconnected": return "The connection to the frame was lost."
         case "bluetooth": return "Bluetooth is off or not allowed for this app."
         case "not_found": return "That photo is no longer on the frame."
@@ -128,7 +129,7 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             if !wantScan { central.stopScan() }
             target = peripherals[id]
         }
-        guard let target else { throw FrameError(code: "timeout") }
+        guard let target else { throw FrameError(code: "unreachable") }
         peripherals[id] = target
         peripheral = target
         target.delegate = self
@@ -138,7 +139,7 @@ final class FrameLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBP
             self.connecting = done
             self.central.connect(target)
         } onTimeout: {
-            self.connecting?.resume(throwing: FrameError(code: "timeout"))
+            self.connecting?.resume(throwing: FrameError(code: "unreachable"))
             self.connecting = nil
             self.central.cancelPeripheralConnection(target)
         }
