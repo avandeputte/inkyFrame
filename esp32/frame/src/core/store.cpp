@@ -266,36 +266,53 @@ bool Store::has(const std::string &ident) const { return index(ident) >= 0; }
 
 uint64_t Store::free() const { return env_.freeBytes(); }
 
+// The card on the rev E board now and then fails the first command after it has been left alone for a
+// while; the driver then starts the card afresh on the next call, which works. So card work is tried a
+// few times before it counts as failed.
+static const int TRIES = 4;
+static void breathe() { usleep(50000); }
+
 uint8_t *Store::read(const std::string &ident, size_t &n) const {
-  FILE *f = fopen(path(ident).c_str(), "rb");
-  if (!f) return nullptr;
-  fseek(f, 0, SEEK_END);
-  long size = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  uint8_t *data = size > 0 && (size_t)size <= photo::FILE_MAX ? env_.bigAlloc(size) : nullptr;
-  if (data && readAll(f, data, size) != (size_t)size) {
-    env_.bigFree(data);
-    data = nullptr;
+  n = 0;
+  for (int attempt = 0; attempt < TRIES; attempt++) {
+    if (attempt) breathe();
+    FILE *f = fopen(path(ident).c_str(), "rb");
+    if (!f) continue;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *data = size > 0 && (size_t)size <= photo::FILE_MAX ? env_.bigAlloc(size) : nullptr;
+    bool whole = data && readAll(f, data, size) == (size_t)size;
+    fclose(f);
+    if (whole) {
+      n = size;
+      return data;
+    }
+    if (data) env_.bigFree(data);
   }
-  fclose(f);
-  n = data ? size : 0;
-  return data;
+  return nullptr;
 }
 
 long Store::part(const std::string &ident, size_t start, size_t length, std::vector<uint8_t> &out) const {
-  FILE *f = fopen(path(ident).c_str(), "rb");
-  if (!f) return -1;
-  fseek(f, 0, SEEK_END);
-  long size = ftell(f);
-  out.clear();
-  if ((long)start < size) {
-    fseek(f, start, SEEK_SET);
-    size_t want = (size_t)size - start < length ? (size_t)size - start : length;
-    out.resize(want);
-    out.resize(readAll(f, out.data(), want));
+  for (int attempt = 0; attempt < TRIES; attempt++) {
+    if (attempt) breathe();
+    FILE *f = fopen(path(ident).c_str(), "rb");
+    if (!f) continue;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    out.clear();
+    bool whole = true;
+    if (size >= 0 && (long)start < size) {
+      fseek(f, start, SEEK_SET);
+      size_t want = (size_t)size - start < length ? (size_t)size - start : length;
+      out.resize(want);
+      whole = readAll(f, out.data(), want) == want;
+    }
+    fclose(f);
+    if (size >= 0 && whole) return size;
   }
-  fclose(f);
-  return size;
+  out.clear();
+  return -1;
 }
 
 Store::AddResult Store::add(const uint8_t *data, size_t n, uint8_t *scratch, std::string &ident) {
@@ -304,26 +321,24 @@ Store::AddResult Store::add(const uint8_t *data, size_t n, uint8_t *scratch, std
   if (n > photo::FILE_MAX || !photo::frame(data, n, scratch)) return BAD_PHOTO;
   if (n > free()) return FULL;
   std::string temp = path(ident) + ".part";
-  if (!writeAll(temp, data, n)) {
-    ::remove(temp.c_str());
-    return FAILED;
-  }
-  // read it back before it counts: a card that garbles a write must not leave a photo that cannot be shown
-  size_t got = 0;
-  std::string tempId;
-  {
+  bool kept = false;
+  for (int attempt = 0; attempt < TRIES && !kept; attempt++) {
+    if (attempt) breathe();
+    if (!writeAll(temp, data, n)) continue;
+    // read it back before it counts: a card that garbles a write must not leave a photo that cannot be shown
+    std::string tempId;
     FILE *f = fopen(temp.c_str(), "rb");
     uint8_t *back = f ? env_.bigAlloc(n) : nullptr;
     if (back) {
-      got = readAll(f, back, n);
-      if (got == n) tempId = photo::id(back, n);
+      if (readAll(f, back, n) == n) tempId = photo::id(back, n);
       env_.bigFree(back);
     }
     if (f) fclose(f);
+    kept = tempId == ident && replaceFile(temp, path(ident));
+    if (!kept) logLine(env_, "photo %s did not read back right after writing it (try %d)", ident.c_str(), attempt + 1);
   }
-  if (tempId != ident || !replaceFile(temp, path(ident))) {
+  if (!kept) {
     ::remove(temp.c_str());
-    logLine(env_, "photo %s did not read back right after writing it", ident.c_str());
     return FAILED;
   }
   photos.push_back({ident, env_.now(), (uint32_t)n});
