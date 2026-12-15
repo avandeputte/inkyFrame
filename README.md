@@ -114,3 +114,11 @@ The app's privacy policy is [docs/PRIVACY.md](docs/PRIVACY.md).
 - The frame's Wi-Fi network is open, to keep joining simple, and is only up for the minutes a batch takes. It routes
   nowhere, and an upload or a download needs a one-time token that only travels over the encrypted Bluetooth
   channel. Photos sent or fetched over it are not encrypted on the air.
+
+## License
+
+Copyright © 2026 Alex Van de Putte.
+
+inkyFrame is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License, version 3, as published by the Free Software Foundation. It is distributed in the hope that it will be
+useful, but without any warranty. The full text is in [LICENSE](LICENSE).
