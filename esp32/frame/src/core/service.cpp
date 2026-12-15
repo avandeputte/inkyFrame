@@ -193,7 +193,13 @@ struct Handlers {
     if (zone > 14 * 60 || zone < -14 * 60) return "bad_request";
     double seconds = t.as<double>();
     double off = (double)s.env_.now() - seconds;
-    if (off > 2 || off < -2) s.env_.setClock((int64_t)seconds);
+    if (off > 2 || off < -2) {
+      // The time since the last change stays what it was. A frame that lost its clock (a power cut, new
+      // firmware) would otherwise take the correction for an hour that passed, and change the photo.
+      int64_t was = s.env_.now();
+      s.env_.setClock((int64_t)seconds);
+      if (s.store_.changed > 0) s.store_.changed += (int64_t)seconds - was;
+    }
     s.clockSet = true;
     s.store_.tz = (int)zone;
     s.store_.save();

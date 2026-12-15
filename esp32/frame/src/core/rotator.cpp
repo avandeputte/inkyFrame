@@ -48,6 +48,12 @@ std::string Rotator::neighbour(const std::string &showing, int by) {
 }
 
 Job Rotator::decide() {
+  if (store_.changed > env_.now()) {
+    // The clock started over (a power cut): the last change would lie in the future for years, and no
+    // change would ever come due. Count from now.
+    store_.changed = env_.now();
+    store_.save();
+  }
   Want want = want_;
   std::string wantId = wantId_;
   int wantBy = wantBy_;

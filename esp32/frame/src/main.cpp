@@ -513,7 +513,8 @@ static bool powerDisplay(bool emptied) {
   digitalWrite(PIN_SCL, LOW);
   uint32_t t = millis();
   while (digitalRead(PIN_BUSY) && millis() - t < 8000) delay(20);
-  // a frame that wakes from its sleep emptied the rail before it slept, and nothing has fed it since
+  // "emptied" is a trial (serial q): a frame that wakes from its sleep emptied the rail before it slept. On
+  // the first board the panel did not answer after such a short start, so it is off unless asked for.
   delay(emptied && millis() - t < 20 ? 50 : RAIL_EMPTY_MS);
   pinMode(PIN_SDA, INPUT);
   pinMode(PIN_SCL, INPUT);
@@ -767,6 +768,7 @@ struct Naps {
   uint32_t asleep, awake;       // seconds, since the power came on
   int64_t sleptAt;
   char onPanel[48];             // what the panel shows: it keeps its picture with the power off
+  uint8_t quickWake;            // a trial (serial q): skip the three seconds of emptying the rail at a wake
 };
 RTC_NOINIT_ATTR Naps naps;
 const uint32_t NAP_MARK = 0x51EE9A01;
@@ -1211,6 +1213,20 @@ static void pollButtons() {
   }
 }
 
+// What the lines to the panel read right now, for the log when the panel does not answer: outputs read
+// back what the pad carries, so a line that cannot move shows.
+static void sayLines(const char *when) {
+  int reset = digitalRead(PIN_RST);
+  digitalWrite(PIN_RST, !reset);
+  delay(2);
+  int other = digitalRead(PIN_RST), busyOther = digitalRead(PIN_BUSY);
+  digitalWrite(PIN_RST, reset);
+  delay(2);
+  say("panel lines %s: BUSY %d, RESET %d (set the other way it reads %d, and BUSY %d), DC %d, CS0 %d, CS1 %d, card select %d, display power %d, SDA %d, SCL %d",
+      when, digitalRead(PIN_BUSY), reset, other, busyOther, digitalRead(PIN_DC), digitalRead(PIN_CS0), digitalRead(PIN_CS1), digitalRead(PIN_SD_CS),
+      digitalRead(PIN_EPD_PWR), digitalRead(PIN_SDA), digitalRead(PIN_SCL));
+}
+
 // ---------------------------------------------------------------- the panel's turn
 static Job drawing;
 static uint32_t retryAt = 0;
@@ -1226,6 +1242,7 @@ static void tickPanel() {
     rotator->drawn(drawing, panelOk);
     if (panelOk) drawsFailed = 0;
     else {
+      sayLines("after a draw that failed");
       drawsFailed++;
       retryAt = millis() + 60000;
     }
@@ -1421,7 +1438,7 @@ void setup() {
   panelFrame = (uint8_t *)ps_malloc(photo::FRAME_BYTES);
   if (!panelFrame) say("NO PSRAM: this firmware needs the XIAO ESP32-S3 Plus");
 
-  say("display rail: %s", powerDisplay(slept) ? "up" : "DID NOT COME UP");
+  say("display rail: %s%s", powerDisplay(slept && naps.quickWake) ? "up" : "DID NOT COME UP", slept && naps.quickWake ? " (the quick way)" : "");
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, -1);
   driveLines(LINE_DRIVE);
   startCard();
@@ -1438,6 +1455,7 @@ void setup() {
 
   xTaskCreatePinnedToCore(panelLoop, "panel", 6144, nullptr, 2, &panelTask, 1);
   if (slept) {
+    sayLines("after waking");
     rotator->assumeOnPanel(naps.onPanel);   // the picture is still there: nothing to draw until a change is due
     int64_t was = (int64_t)time(nullptr) - naps.sleptAt;
     if (was > 0) naps.asleep += (uint32_t)was;
@@ -1506,6 +1524,11 @@ void loop() {
       if (panelBusy || wifiState != "off") say("not sleeping: the panel or the hotspot is busy");
       else nap(30);
     }
+    else if (c == 'q') {                  // a trial: the quick start of the display rail at a wake, on or off
+      naps.quickWake = !naps.quickWake;
+      say("waking the quick way: %s", naps.quickWake ? "on" : "off");
+    }
+    else if (c == 'l') sayLines("asked");
     else if (c == 'n') {                  // the next photo, as button A but without the radio
       say("next photo, asked over the serial line");
       Held held;

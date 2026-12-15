@@ -517,3 +517,22 @@ def test_a_frame_that_slept_draws_only_when_a_change_is_due(frame):
     assert frame.draw() == "NONE"
     frame.cmd("X")  # a start from nothing does not know what the panel shows
     assert frame.draw().split()[1] == ids[1]
+
+
+def test_a_lost_clock_neither_stops_the_changes_nor_makes_one_when_it_is_set(frame):
+    phone = paired(frame)
+    ids = []
+    for n in (33, 34):
+        data = picture(n)
+        frame.cmd("K " + data.hex())
+        ids.append(photo.photo_id(data))
+    assert frame.draw().split()[1] == ids[0]  # changed at 1,800,000,000
+    frame.cmd("T 5000")  # the power was cut: the clock starts over
+    assert frame.draw() == "NONE"
+    assert int(frame.cmd("N")[0][2:]) == 5000 + 60 * 60
+    frame.cmd("T %d" % (5000 + 30 * 60))  # half an hour on, a phone sets the clock
+    assert phone.ask("time", t=1_800_500_000, tz=0)["ok"]
+    assert frame.draw() == "NONE"  # no change because of it
+    assert int(frame.cmd("N")[0][2:]) == 1_800_500_000 + 30 * 60  # the other half hour is still to come
+    frame.cmd("T %d" % (1_800_500_000 + 30 * 60 + 1))
+    assert frame.draw().split()[1] == ids[1]
