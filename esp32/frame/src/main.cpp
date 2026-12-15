@@ -74,6 +74,15 @@ static void say(const char *fmt, ...) {
 }
 
 // ---------------------------------------------------------------- storage
+// How hard the chip drives the clock and data lines it shares between the card and the display (0 weakest,
+// 3 strongest; the chip starts at 2). Measured on a rev E board with the Inky plugged in, reading 16,427
+// card sectors each time: at 2 about one read in seventy fails (the card sees a clock edge too many), at 0,
+// 1 and 3 none does. So 1 it is, set before the card is first spoken to.
+const int LINE_DRIVE = 1;
+static void driveLines(int strength) {
+  for (int pin : {PIN_SCK, PIN_MOSI, PIN_SD_CS}) gpio_set_drive_capability((gpio_num_t)pin, (gpio_drive_cap_t)strength);
+}
+
 static bool onCard = false;
 static uint8_t cardDrive = 0xFF;
 static String cardNote = "no card";
@@ -1174,7 +1183,9 @@ void setup() {
 
   say("display rail: %s", powerDisplay() ? "up" : "DID NOT COME UP");
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, -1);
+  driveLines(LINE_DRIVE);
   startCard();
+  driveLines(LINE_DRIVE);   // again: starting the card sets its select pin up afresh
   if (!LittleFS.begin(true)) say("the board's flash file system would not start");
   say("card: %s", cardNote.c_str());
   readBattery();   // logs what it finds
@@ -1221,8 +1232,8 @@ void loop() {
       Held held;
       cardScan(true);
     }
-    else if (c >= '0' && c <= '3') {   // how hard the card's lines are driven: 2 is the chip's own choice
-      for (int pin : {PIN_SCK, PIN_MOSI, PIN_SD_CS}) gpio_set_drive_capability((gpio_num_t)pin, (gpio_drive_cap_t)(c - '0'));
+    else if (c >= '0' && c <= '3') {
+      driveLines(c - '0');
       say("card lines: drive strength %c", c);
     }
     else if (c == 'p') {
