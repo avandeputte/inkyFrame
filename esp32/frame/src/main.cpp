@@ -168,6 +168,69 @@ static uint64_t roomLeft() {
   return total > used + reserve ? total - used - reserve : 0;
 }
 
+// ---------------------------------------------------------------- card diagnostics
+// Asks the card for its status by hand and reads sector 0 over and over, and says how often the answers
+// were right. Run with the radio off, with Bluetooth advertising, and on the serial command c.
+static uint8_t crc7(const uint8_t *d, int n) {
+  uint8_t crc = 0;
+  for (int i = 0; i < n; i++) {
+    uint8_t b = d[i];
+    for (int k = 0; k < 8; k++) {
+      crc <<= 1;
+      if ((b ^ crc) & 0x80) crc ^= 0x09;
+      b <<= 1;
+    }
+  }
+  return crc & 0x7F;
+}
+
+static void cardProbe(const char *when) {
+  if (!onCard) return;
+  const int ROUNDS = 40;
+  uint32_t t = millis();
+  for (uint32_t hz : {4000000u, 400000u}) {
+    int good = 0, shown = 0;
+    for (int i = 0; i < ROUNDS; i++) {
+      uint8_t got[12];
+      uint8_t cmd[6] = {0x4D, 0, 0, 0, 0, 0};
+      cmd[5] = (crc7(cmd, 5) << 1) | 1;
+      SPI.beginTransaction(SPISettings(hz, MSBFIRST, SPI_MODE0));
+      digitalWrite(PIN_SD_CS, LOW);
+      int waited = 0;
+      while (waited < 4000 && SPI.transfer(0xFF) != 0xFF) waited++;
+      SPI.writeBytes(cmd, 6);
+      for (int k = 0; k < 12; k++) got[k] = SPI.transfer(0xFF);
+      digitalWrite(PIN_SD_CS, HIGH);
+      SPI.transfer(0xFF);
+      SPI.endTransaction();
+      int at = 0;
+      while (at < 10 && got[at] == 0xFF) at++;
+      bool ok = at < 10 && got[at] == 0 && got[at + 1] == 0;
+      for (int k = at + 2; ok && k < 12; k++) ok = got[k] == 0xFF;
+      if (ok) good++;
+      else if (shown++ < 3)
+        say("card probe (%s) %lu Hz: wrong status answer after %d wait bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", when,
+            (unsigned long)hz, waited, got[0], got[1], got[2], got[3], got[4], got[5], got[6], got[7], got[8], got[9], got[10], got[11]);
+      delay(2);
+    }
+    say("card probe (%s) %lu Hz: status right %d of %d", when, (unsigned long)hz, good, ROUNDS);
+  }
+  static uint8_t first[512], again[512];
+  int readOk = 0, same = 0;
+  bool have = false;
+  for (int i = 0; i < ROUNDS; i++) {
+    if (!sd_read_raw(cardDrive, again, 0)) continue;
+    readOk++;
+    if (!have) {
+      memcpy(first, again, 512);
+      have = true;
+    }
+    if (!memcmp(first, again, 512)) same++;
+  }
+  say("card probe (%s): sector 0 read %d of %d, the same each time %d, ends %02x %02x (%lu ms in all)", when, readOk, ROUNDS, same, again[510], again[511],
+      (unsigned long)(millis() - t));
+}
+
 // ---------------------------------------------------------------- display power and the panel
 static void linesLow() {
   const int p[] = {PIN_CS0, PIN_CS1, PIN_DC, PIN_RST, PIN_SCK, PIN_MOSI, PIN_SD_CS, PIN_LED};
@@ -875,6 +938,7 @@ void setup() {
   startCard();
   if (!LittleFS.begin(true)) say("the board's flash file system would not start");
   say("card: %s", cardNote.c_str());
+  cardProbe("radio off");
   readBattery();   // logs what it finds
 
   store = new Store(board, "/littlefs", onCard ? "/sd/inkyframe" : "/littlefs/photos");
@@ -886,6 +950,14 @@ void setup() {
   xTaskCreatePinnedToCore(panelLoop, "panel", 6144, nullptr, 2, &panelTask, 1);
   startBluetooth();
   say("Bluetooth: advertising as inkyFrame");
+  delay(500);
+  cardProbe("Bluetooth advertising");
+  BLEDevice::stopAdvertising();
+  delay(300);
+  cardProbe("Bluetooth on, not advertising");
+  BLEDevice::startAdvertising();
+  delay(300);
+  cardProbe("advertising again");
   if (lastDrawDied) {
     say("the last redraw ended in a reset: waiting a minute before drawing again");
     retryAt = millis() + 60000;
@@ -911,6 +983,10 @@ void loop() {
   while (Serial.available()) {
     int c = Serial.read();
     if (c == 's') status();
+    else if (c == 'c') {
+      Held held;
+      cardProbe("asked");
+    }
     else if (c == 'p') {
       Held held;
       service->openPairing();
