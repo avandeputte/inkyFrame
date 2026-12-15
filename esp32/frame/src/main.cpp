@@ -31,6 +31,7 @@
 #include "core/rotator.h"
 #include "core/service.h"
 #include "core/store.h"
+#include "driver/gpio.h"
 #include "esp_system.h"
 #include "ff.h"
 #include "freertos/message_buffer.h"
@@ -121,6 +122,8 @@ static bool cardHasFat(uint8_t pdrv, String &kind) {
 }
 
 static DSTATUS cardPresent(uint8_t) { return 0; }
+static DRESULT cardRead(uint8_t pdrv, uint8_t *buffer, DWORD sector, UINT count);
+static DRESULT cardWrite(uint8_t pdrv, const uint8_t *buffer, DWORD sector, UINT count);
 
 // Wakes a card in the slot (so that it ignores the display's traffic on the shared lines from then on)
 // and mounts it at /sd when it holds a FAT volume.
@@ -151,11 +154,10 @@ static void startCard() {
     sdcard_uninit(pdrv);   // it stays awake in SPI mode, off the shared lines
     return;
   }
-  // Before every file operation the driver asks the card for its status and stops listening half way
-  // through the answer; on this board the commands after that come back garbled. A read or a write that
-  // fails says just as well that the card is gone, so the file system is told the card is there.
+  // The file system gets this firmware's reads and writes, which try again (see cardRead), and is told the
+  // card is there without the driver asking the card before every operation: one command fewer to go wrong.
   static const ff_diskio_impl_t impl = {
-      .init = &ff_sd_initialize, .status = &cardPresent, .read = &ff_sd_read, .write = &ff_sd_write, .ioctl = &ff_sd_ioctl};
+      .init = &ff_sd_initialize, .status = &cardPresent, .read = &cardRead, .write = &cardWrite, .ioctl = &ff_sd_ioctl};
   ff_diskio_register(pdrv, &impl);
   if (!sdcard_mount(pdrv, "/sd", 4, false)) {
     cardNote = "the card's FAT volume would not open";
@@ -331,16 +333,22 @@ static void cardScan(bool files) {
   HandRead h;
   int bad = 0, total = 0;
   uint32_t slowest = 0, t0 = millis();
+  int n11 = 0, n01 = 0, nOther = 0, nNoMark = 0, nCrc = 0, nStream = 0;
   auto get = [&](uint32_t sector, uint8_t *out, const char *what) -> bool {
     bool ok = handRead(sector, out, h);
     total++;
     if (h.waitMs > slowest) slowest = h.waitMs;
-    if (!ok || h.waitMs > 50 || h.waited) {
-      if (!ok) bad++;
-      if (bad <= 30 || ok)
-        say("card scan: %s sector %lu: answer %02x, data mark %02x after %lu ms, %s, %d bytes before the card was quiet", what, (unsigned long)sector, h.r1,
-            h.token, (unsigned long)h.waitMs, h.crcOk ? "checksum right" : "CHECKSUM WRONG OR NO DATA", h.waited);
-    }
+    if (!ok) {
+      bad++;
+      if (h.r1 == 0x11) n11++;
+      else if (h.r1 == 0x01) n01++;
+      else if (h.r1) nOther++;
+      else if (h.token != 0xFE) nNoMark++;
+      else nCrc++;
+    } else if (h.waited) nStream++;
+    if (!files && (!ok || h.waitMs > 50 || h.waited))
+      say("card scan: %s sector %lu: answer %02x, data mark %02x after %lu ms, %s, %d bytes before the card was quiet", what, (unsigned long)sector, h.r1,
+          h.token, (unsigned long)h.waitMs, h.crcOk ? "checksum right" : "CHECKSUM WRONG OR NO DATA", h.waited);
     return ok;
   };
   if (!get(0, sec, "first")) return;
@@ -392,32 +400,74 @@ static void cardScan(bool files) {
           photosSeen++;
           if (!files) continue;
           uint32_t first = ((uint32_t)le16(dir + e + 20) << 16) | le16(dir + e + 26), size = le32(dir + e + 28);
-          int before = bad, sectors = 0;
           uint32_t left = (size + 511) / 512;
           for (uint32_t fc = first; fc && left; fc = next(fc))
-            for (uint32_t k = 0; k < perCluster && left; k++, left--, sectors++) get(dataStart + (fc - 2) * perCluster + k, sec, "photo");
-          say("card scan: file %.8s.%.3s, %lu bytes: %d sectors read, %d bad%s", (const char *)dir + e, (const char *)dir + e + 8, (unsigned long)size, sectors,
-              bad - before, left ? ", ITS CHAIN OF CLUSTERS ENDS EARLY" : "");
+            for (uint32_t k = 0; k < perCluster && left; k++, left--) get(dataStart + (fc - 2) * perCluster + k, sec, "photo");
         }
       }
     }
-  say("card scan: %d files in the photo folder; %d sectors read by hand, %d bad, slowest %lu ms (%lu ms in all)", photosSeen, total, bad, (unsigned long)slowest,
-      (unsigned long)(millis() - t0));
-  if (files) return;
-  // after a pause: the first read the way the driver does it, then by hand
-  uint32_t probe = dataStart + (photoCluster - 2) * perCluster;
-  for (int round = 0; round < 3; round++) {
-    delay(1500);
-    bool quick = handRead(probe, sec, h, false);
-    say("card scan: after a 1.5 s pause, a read with no settling first: %s (answer %02x, data mark %02x after %lu ms)", quick ? "right" : "WRONG", h.r1, h.token,
-        (unsigned long)h.waitMs);
-    bool driver = sd_read_raw(cardDrive, sec, probe);
-    bool hand = handRead(probe, sec, h);
-    say("card scan: then the driver's read %s, then by hand %s (%d bytes before the card was quiet)", driver ? "right" : "WRONG", hand ? "right" : "WRONG", h.waited);
+  say("card scan: %d files; %d sectors read by hand, %d bad (answer 11: %d, answer 01: %d, other answers: %d, no data mark: %d, checksum wrong: %d), "
+      "%d good ones after leftover bytes, slowest %lu ms, %lu ms in all",
+      photosSeen, total, bad, n11, n01, nOther, nNoMark, nCrc, nStream, (unsigned long)slowest, (unsigned long)(millis() - t0));
+}
+
+// ---------------------------------------------------------------- card reads and writes, tried again
+// About one card command in a hundred goes wrong on this board (more while the panel redraws). Every one is
+// caught, by the card's checksum on what it is sent and the driver's on what it reads, but the driver gives
+// up at the first, and a photo is hundreds of sectors. So each read and write is tried again here, after
+// the card has been brought back to rest.
+static volatile uint32_t cardRetries = 0, cardGaveUp = 0;
+
+static void cardSettle(bool afterWrite) {
+  SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(PIN_SD_CS, LOW);
+  auto quiet = [](uint32_t ms) {
+    uint32_t t = millis();
+    int run = 0;
+    while (run < 16 && millis() - t < ms) run = SPI.transfer(0xFF) == 0xFF ? run + 1 : 0;
+  };
+  quiet(20);                              // a block it was still sending
+  if (afterWrite) SPI.transfer(0xFD);     // a run of blocks it was still waiting for
+  quiet(400);                             // and whatever it is still storing
+  uint8_t stop[7] = {0x4C, 0, 0, 0, 0, 0, 0xFF};
+  stop[5] = (crc7(stop, 5) << 1) | 1;
+  SPI.writeBytes(stop, 7);                // a run of blocks it was still sending
+  quiet(400);
+  digitalWrite(PIN_SD_CS, HIGH);
+  SPI.transfer(0xFF);
+  SPI.endTransaction();
+}
+
+static DRESULT cardRead(uint8_t pdrv, uint8_t *buffer, DWORD sector, UINT count) {
+  DRESULT r = RES_ERROR;
+  for (int attempt = 0; attempt < 10; attempt++) {
+    if (attempt) {
+      cardRetries++;
+      cardSettle(false);
+      if (r == RES_NOTRDY) ff_sd_initialize(pdrv);
+      if (attempt > 4) delay(10);
+    }
+    r = ff_sd_read(pdrv, buffer, sector, count);
+    if (r == RES_OK) return r;
   }
-  delay(1500);
-  bool driver = sd_read_raw(cardDrive, sec, probe);
-  say("card scan: after a 1.5 s pause, the driver's read first: %s", driver ? "right" : "WRONG");
+  cardGaveUp++;
+  return r;
+}
+
+static DRESULT cardWrite(uint8_t pdrv, const uint8_t *buffer, DWORD sector, UINT count) {
+  DRESULT r = RES_ERROR;
+  for (int attempt = 0; attempt < 10; attempt++) {
+    if (attempt) {
+      cardRetries++;
+      cardSettle(true);
+      if (r == RES_NOTRDY) ff_sd_initialize(pdrv);
+      if (attempt > 4) delay(10);
+    }
+    r = ff_sd_write(pdrv, buffer, sector, count);
+    if (r == RES_OK || r == RES_WRPRT) return r;
+  }
+  cardGaveUp++;
+  return r;
 }
 
 // ---------------------------------------------------------------- display power and the panel
@@ -1090,11 +1140,11 @@ static void tickPanel() {
 static void status() {
   Held held;
   int64_t due = rotator->nextChange();
-  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s, heap %u, PSRAM %u",
+  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s, heap %u, PSRAM %u, card commands tried again %u, given up %u",
       store->id.c_str(), store->settings.name.c_str(), (unsigned)store->photos.size(), onCard ? "the card" : "the board's flash",
       (unsigned long long)(roomLeft() / 1024), store->showing.empty() ? "nothing" : store->showing.c_str(), store->settings.paused ? "paused" : "running",
       due < 0 ? "none" : String((long)(due - time(nullptr))).c_str(), service->pairingOpen() ? "open" : "closed", wifiState.c_str(),
-      batteryPercent < 0 ? "unknown" : String(batteryPercent).c_str(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
+      batteryPercent < 0 ? "unknown" : String(batteryPercent).c_str(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram(), (unsigned)cardRetries, (unsigned)cardGaveUp);
 }
 
 void setup() {
@@ -1127,7 +1177,6 @@ void setup() {
   startCard();
   if (!LittleFS.begin(true)) say("the board's flash file system would not start");
   say("card: %s", cardNote.c_str());
-  cardScan(false);
   readBattery();   // logs what it finds
 
   store = new Store(board, "/littlefs", onCard ? "/sd/inkyframe" : "/littlefs/photos");
@@ -1171,6 +1220,10 @@ void loop() {
     else if (c == 'f') {
       Held held;
       cardScan(true);
+    }
+    else if (c >= '0' && c <= '3') {   // how hard the card's lines are driven: 2 is the chip's own choice
+      for (int pin : {PIN_SCK, PIN_MOSI, PIN_SD_CS}) gpio_set_drive_capability((gpio_num_t)pin, (gpio_drive_cap_t)(c - '0'));
+      say("card lines: drive strength %c", c);
     }
     else if (c == 'p') {
       Held held;
