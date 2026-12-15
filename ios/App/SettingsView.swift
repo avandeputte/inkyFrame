@@ -62,6 +62,16 @@ struct SettingsView: View {
                 } footer: {
                     Text("Photos are cropped and turned for this before they are sent. Photos already on the frame stay as they were sent.")
                 }
+                if draft.batteryText != nil {
+                    Section {
+                        Toggle("Battery level on the frame", isOn: Binding(get: { draft.batteryText ?? false },
+                                                                         set: { draft.batteryText = $0 }))
+                    } header: {
+                        Text("Battery")
+                    } footer: {
+                        Text("Shows the battery level in very small print in the bottom corner of the picture. It is the level at the moment the picture was drawn, so it changes with each new photo.")
+                    }
+                }
                 Section {
                     if geminiKey.isEmpty {
                         SecureField("Gemini API key", text: $enteredKey)

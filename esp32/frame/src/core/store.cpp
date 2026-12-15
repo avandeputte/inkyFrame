@@ -88,6 +88,7 @@ void Store::parse(const std::string &text) {
   }
   if (s["hang"].is<const char *>()) settings.hang = s["hang"].as<std::string>();
   if (s["paused"].is<bool>()) settings.paused = s["paused"];
+  if (s["battery_text"].is<bool>()) settings.batteryText = s["battery_text"];
   for (JsonObject p : doc["phones"].as<JsonArray>())
     phones.push_back({p["kid"].as<std::string>(), p["key"].as<std::string>(), p["name"].as<std::string>(), p["t"].as<int64_t>()});
   for (JsonObject p : doc["photos"].as<JsonArray>())
@@ -171,6 +172,7 @@ bool Store::save() {
   }
   s["hang"] = settings.hang;
   s["paused"] = settings.paused;
+  s["battery_text"] = settings.batteryText;
   JsonArray ph = doc["phones"].to<JsonArray>();
   for (auto &p : phones) {
     JsonObject o = ph.add<JsonObject>();
@@ -248,6 +250,8 @@ bool Store::set(JsonObjectConst changes, std::string &wrong) {
       next.hang = v.as<std::string>();
     } else if (key == "paused" && v.is<bool>()) {
       next.paused = v.as<bool>();
+    } else if (key == "battery_text" && v.is<bool>()) {
+      next.batteryText = v.as<bool>();
     } else if (key == "quiet" && v.isNull()) {
       next.quiet = false;
     } else if (key == "quiet" && validQuiet(v)) {

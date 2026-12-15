@@ -40,4 +40,30 @@ void lowBattery(uint8_t *frame, bool portrait) {
   box(frame, portrait, bx + line + 3, by + line + 3, 8, bh - 2 * line - 6, RED);
 }
 
+// digits and the percent sign, five dots wide and seven high, a row a byte
+static const uint8_t GLYPHS[11][7] = {
+    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}, {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},
+    {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E}, {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
+    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}, {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
+    {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}, {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03}};
+
+void batteryText(uint8_t *frame, bool portrait, int percent, bool beside) {
+  if (percent < 0) return;
+  if (percent > 100) percent = 100;
+  int glyphs[4], count = 0;
+  if (percent >= 100) glyphs[count++] = 1;
+  if (percent >= 10) glyphs[count++] = (percent / 10) % 10;
+  glyphs[count++] = percent % 10;
+  glyphs[count++] = 10;
+  const int BLACK = 0, dot = 3, gap = 3, pad = 6, margin = 20;
+  const int width = portrait ? 1200 : 1600, height = portrait ? 1600 : 1200;
+  int patchW = count * 5 * dot + (count - 1) * gap + 2 * pad, patchH = 7 * dot + 2 * pad;
+  int px = width - margin - patchW - (beside ? 84 + 6 : 0), py = height - margin - patchH;
+  box(frame, portrait, px, py, patchW, patchH, WHITE);
+  for (int g = 0; g < count; g++)
+    for (int row = 0; row < 7; row++)
+      for (int col = 0; col < 5; col++)
+        if (GLYPHS[glyphs[g]][row] & (0x10 >> col)) box(frame, portrait, px + pad + g * (5 * dot + gap) + col * dot, py + pad + row * dot, dot, dot, BLACK);
+}
+
 }  // namespace overlay

@@ -309,7 +309,11 @@ def test_settings_and_time(frame):
     reply = phone.ask("set", interval=30, order="shuffle", quiet={"from": 1320, "to": 420}, hang="portrait",
                       name="  Hallway  ")
     assert reply["r"] == {"name": "Hallway", "interval": 30, "order": "shuffle",
-                          "quiet": {"from": 1320, "to": 420}, "hang": "portrait", "paused": False}
+                          "quiet": {"from": 1320, "to": 420}, "hang": "portrait", "paused": False,
+                          "battery_text": False}
+    assert phone.ask("set", battery_text=True)["r"]["battery_text"] is True
+    assert phone.ask("settings")["r"]["battery_text"] is True
+    assert phone.ask("set", battery_text="yes")["e"] == "bad_request"
     assert phone.ask("set", hang="portrait-left")["e"] == "bad_request"
     assert phone.ask("set", interval=1)["e"] == "bad_request"
     assert phone.ask("set", interval=30.0)["e"] == "bad_request"
@@ -442,6 +446,33 @@ def test_notice_screens_inflate_to_the_pi_ones(frame):
         packer = zlib.compressobj(9, zlib.DEFLATED, -15)
         stream = packer.compress(raw) + packer.flush()
         assert frame.cmd("I " + stream.hex()) == ["I " + hashlib.sha256(raw).hexdigest()]
+
+
+def test_battery_level_in_small_print_sits_in_the_same_corner(frame):
+    dots = {"1": 10, "8": 17, "6": 15, "4": 14, "0": 19, "%": 13}  # dots lit in each glyph, five by seven
+
+    def upright(portrait, percent, beside):
+        raw = bytes.fromhex(frame.cmd("B %d %d %d" % (portrait, percent, beside))[0][2:])
+        inks = photo.inks_from_frame(raw)
+        return numpy.rot90(inks, -1) if portrait else inks
+
+    for portrait in (False, True):
+        for percent, text in ((8, "8%"), (64, "64%"), (100, "100%")):
+            inks = upright(portrait, percent, 0)
+            height, width = inks.shape
+            ys, xs = numpy.nonzero(inks == 0)
+            assert len(ys) == 9 * sum(dots[ch] for ch in text)  # each dot three by three
+            assert width - 110 < xs.min() and xs.max() < width - 20
+            assert height - 60 < ys.min() and ys.max() < height - 20
+            assert ys.max() - ys.min() + 1 == 21  # very small: 21 of the panel's 1200 or 1600 lines
+            assert set(numpy.unique(inks)) == {0, 1}
+        # with the red battery: the print moves to its left, and neither covers the other
+        inks = upright(portrait, 14, 1)
+        height, width = inks.shape
+        _, black = numpy.nonzero(inks == 0)
+        _, red = numpy.nonzero(inks == 3)
+        assert len(black) == 9 * (dots["1"] + dots["4"] + dots["%"]) and len(red) > 200
+        assert black.max() < red.min() and width - 100 < red.min()
 
 
 def test_low_battery_mark_sits_bottom_right_as_the_frame_hangs(frame):

@@ -16,6 +16,7 @@ struct Settings {
   int quietFrom = 0, quietTo = 0;  // minutes after midnight
   std::string hang = "landscape";  // or "portrait"
   bool paused = false;
+  bool batteryText = false;        // the battery level in small print on the picture
 };
 
 struct PhotoEntry {

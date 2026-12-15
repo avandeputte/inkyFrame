@@ -151,6 +151,7 @@ static void settingsJson(const Settings &s, JsonObject o) {
   }
   o["hang"] = s.hang;
   o["paused"] = s.paused;
+  o["battery_text"] = s.batteryText;
 }
 
 // Each handler fills r (and maybe blob) and returns nullptr, or returns an error code.

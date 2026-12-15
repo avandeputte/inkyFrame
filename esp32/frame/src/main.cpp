@@ -64,7 +64,7 @@ struct Held {
 };
 
 static void say(const char *fmt, ...) {
-  char line[240];
+  char line[420];
   va_list args;
   va_start(args, fmt);
   vsnprintf(line, sizeof(line), fmt, args);
@@ -301,11 +301,13 @@ static uint16_t crc16(const uint8_t *d, size_t n) {
   return crc;
 }
 
+static uint32_t handHz = 4000000;   // the speed of reads by hand: the serial command h steps it, to try a faster card clock
+
 static bool handRead(uint32_t sector, uint8_t *out, HandRead &h, bool settle = true) {
   uint8_t cmd[6] = {0x51, (uint8_t)(sector >> 24), (uint8_t)(sector >> 16), (uint8_t)(sector >> 8), (uint8_t)sector, 0};
   cmd[5] = (crc7(cmd, 5) << 1) | 1;
   h = HandRead();
-  SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  SPI.beginTransaction(SPISettings(handHz, MSBFIRST, SPI_MODE0));
   digitalWrite(PIN_SD_CS, LOW);
   if (settle) {
     while (h.waited < 4000 && SPI.transfer(0xFF) != 0xFF) h.waited++;
@@ -415,9 +417,9 @@ static void cardScan(bool files) {
         }
       }
     }
-  say("card scan: %d files; %d sectors read by hand, %d bad (answer 11: %d, answer 01: %d, other answers: %d, no data mark: %d, checksum wrong: %d), "
+  say("card scan at %lu Hz: %d files; %d sectors read by hand, %d bad (answer 11: %d, answer 01: %d, other answers: %d, no data mark: %d, checksum wrong: %d), "
       "%d good ones after leftover bytes, slowest %lu ms, %lu ms in all",
-      photosSeen, total, bad, n11, n01, nOther, nNoMark, nCrc, nStream, (unsigned long)slowest, (unsigned long)(millis() - t0));
+      (unsigned long)handHz, photosSeen, total, bad, n11, n01, nOther, nNoMark, nCrc, nStream, (unsigned long)slowest, (unsigned long)(millis() - t0));
 }
 
 // ---------------------------------------------------------------- card reads and writes, tried again
@@ -740,6 +742,29 @@ static Store *store;
 static Rotator *rotator;
 static Service *service;
 
+// ---------------------------------------------------------------- pace
+// The processor runs at 80 MHz, the least Bluetooth allows, and at 240 MHz only while there is work: a phone
+// talking, the frame's Wi-Fi up, a photo being unpacked for the panel. Waiting costs about a third as much.
+static uint32_t lastWork = 0;
+static bool fastNow = true;
+static const uint32_t WORK_TAIL = 5000;   // ms at full speed after the last piece of work
+
+static void work() {
+  lastWork = millis();
+  if (!fastNow) {
+    setCpuFrequencyMhz(240);
+    fastNow = true;
+  }
+}
+
+static void tickPace() {
+  if (wifiState != "off") lastWork = millis();
+  if (fastNow && millis() - lastWork > WORK_TAIL) {
+    setCpuFrequencyMhz(80);
+    fastNow = false;
+  }
+}
+
 // ---------------------------------------------------------------- Bluetooth
 #define SERVICE_UUID "8f2c29d1-af8b-4b48-baca-0ac479dfc34a"
 #define RX_UUID "8f2c0001-af8b-4b48-baca-0ac479dfc34a"
@@ -764,13 +789,31 @@ struct Written : BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *c) override { post(kind, c->getData(), c->getLength()); }
 };
 
+// The frame says it is there ten times a second for a minute after it starts, after a phone leaves and
+// after a button is pressed, so that the app finds it at once; then once a second, which the radio does at a
+// tenth of the cost and an iPhone with the app open still finds within a few seconds.
+static bool advFast = false;
+static uint32_t advSince = 0;
+static volatile bool advKick = false;   // set from any task: advertise quickly again
+static const uint32_t ADV_QUICK = 60000;
+
+static void advertise(bool fast) {
+  BLEAdvertising *adv = BLEDevice::getAdvertising();
+  adv->stop();
+  adv->setMinInterval(fast ? 0x00A0 : 0x0640);   // 100 ms : 1000 ms, in steps of 0.625 ms
+  adv->setMaxInterval(fast ? 0x00F4 : 0x0664);   // 152.5 ms : 1022.5 ms
+  adv->start();
+  advFast = fast;
+  advSince = millis();
+}
+
 struct Links : BLEServerCallbacks {
   void onConnect(BLEServer *s) override { say("Bluetooth: a phone connected"); }
   void onDisconnect(BLEServer *s) override {
     say("Bluetooth: the phone went away");
     post('X', nullptr, 0);
     congested = false;
-    BLEDevice::startAdvertising();
+    advKick = true;
   }
 };
 
@@ -800,14 +843,30 @@ static void startBluetooth() {
   scanData.setName("inkyFrame");
   adv->setAdvertisementData(advData);
   adv->setScanResponseData(scanData);
-  BLEDevice::startAdvertising();
+  advertise(true);
 }
 
-static void drainInbox() {
+static void tickAdvertising() {
+  if (bleServer->getConnectedCount() != 0) {
+    advKick = false;
+    return;
+  }
+  if (advKick) {
+    advKick = false;
+    advertise(true);
+  } else if (advFast && millis() - advSince > ADV_QUICK) {
+    advertise(false);
+    say("Bluetooth: advertising once a second from now on");
+  }
+}
+
+// Handles what phones wrote. Waits up to waitMs for the first write: this is where the loop rests.
+static void drainInbox(uint32_t waitMs) {
   static uint8_t item[520];
   for (int i = 0; i < 64; i++) {
-    size_t n = xMessageBufferReceive(inbox, item, sizeof(item), 0);
+    size_t n = xMessageBufferReceive(inbox, item, sizeof(item), i ? 0 : pdMS_TO_TICKS(waitMs));
     if (!n) return;
+    work();
     Held held;
     if (item[0] == 'R') service->onRx(item + 1, n - 1);
     else if (item[0] == 'D') service->onData(item + 1, n - 1);
@@ -947,6 +1006,7 @@ static void tickHotspot() {
 static bool wireUp = false;
 static const int LOW_BATTERY = 15;   // percent
 static bool batteryLow = false;
+static float batteryRate = 0;          // percent an hour by the gauge's own reckoning: above zero while charging
 
 static int gaugeRead(uint8_t reg) {   // a 16-bit register, or -1
   Wire.beginTransmission(0x36);
@@ -973,6 +1033,8 @@ static void readBattery() {
   }
   float volts = vcell * 78.125e-6f;
   int whole = soc >> 8;
+  int crate = gaugeRead(0x16);
+  batteryRate = crate < 0 ? 0 : (int16_t)crate * 0.208f;
   if (whole < 5 && volts > 3.6f && quickStarts < 3) {
     quickStarts++;
     Wire.beginTransmission(0x36);
@@ -1047,6 +1109,8 @@ static Hold holdD;
 
 static void pressed(char name) {
   say("button %c", name);
+  advKick = true;
+  work();
   Held held;
   if (name == 'A') rotator->step(+1);
   else if (name == 'B') rotator->step(-1);
@@ -1107,6 +1171,7 @@ static void tickPanel() {
   Job job = rotator->decide();
   if (job.kind == Job::NONE) return;
   bool ready = false;
+  uint32_t began = millis();
   if (job.kind == Job::NOTICE) {
     const uint8_t *z;
     size_t n;
@@ -1121,6 +1186,7 @@ static void tickPanel() {
   } else {
     size_t n = 0;
     uint32_t t = millis();
+    work();
     uint8_t *data = store->read(job.id, n);
     ready = data && photo::frame(data, n, panelFrame);
     if (!ready) {
@@ -1137,11 +1203,15 @@ static void tickPanel() {
     retryAt = millis() + 60000;
     return;
   }
-  if (batteryLow) overlay::lowBattery(panelFrame, store->settings.hang == "portrait");
+  bool portrait = store->settings.hang == "portrait";
+  if (batteryLow) overlay::lowBattery(panelFrame, portrait);
+  if (store->settings.batteryText) overlay::batteryText(panelFrame, portrait, batteryPercent, batteryLow);
+  work();   // the picture goes to the panel at full speed
   drawing = job;
   panelBusy = true;
   drawGuard = GUARD;
-  say("panel: drawing %s", job.kind == Job::PHOTO ? job.id.c_str() : (job.paired ? "the add-photos screen" : "the pairing screen"));
+  say("panel: drawing %s (made ready in %lu ms)", job.kind == Job::PHOTO ? job.id.c_str() : (job.paired ? "the add-photos screen" : "the pairing screen"),
+      (unsigned long)(millis() - began));
   xTaskNotifyGive(panelTask);
 }
 
@@ -1149,11 +1219,13 @@ static void tickPanel() {
 static void status() {
   Held held;
   int64_t due = rotator->nextChange();
-  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s, heap %u, PSRAM %u, card commands tried again %u, given up %u",
+  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s (%+.1f %% an hour), processor %u MHz, advertising %s, heap %u, PSRAM %u, card commands tried again %u, given up %u",
       store->id.c_str(), store->settings.name.c_str(), (unsigned)store->photos.size(), onCard ? "the card" : "the board's flash",
       (unsigned long long)(roomLeft() / 1024), store->showing.empty() ? "nothing" : store->showing.c_str(), store->settings.paused ? "paused" : "running",
       due < 0 ? "none" : String((long)(due - time(nullptr))).c_str(), service->pairingOpen() ? "open" : "closed", wifiState.c_str(),
-      batteryPercent < 0 ? "unknown" : String(batteryPercent).c_str(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram(), (unsigned)cardRetries, (unsigned)cardGaveUp);
+      batteryPercent < 0 ? "unknown" : String(batteryPercent).c_str(), batteryRate, (unsigned)getCpuFrequencyMhz(),
+      bleServer && bleServer->getConnectedCount() ? "off (a phone is connected)" : advFast ? "quick" : "slow", (unsigned)ESP.getFreeHeap(),
+      (unsigned)ESP.getFreePsram(), (unsigned)cardRetries, (unsigned)cardGaveUp);
 }
 
 void setup() {
@@ -1169,7 +1241,8 @@ void setup() {
   digitalWrite(PIN_XIAO_LED, HIGH);
   Serial.begin(115200);
   uint32_t t0 = millis();
-  while (!Serial && millis() - t0 < 3000) delay(10);
+  // a computer on the USB socket gets up to three seconds to open the port; with none there, no wait
+  while (!Serial && millis() - t0 < 3000 && (Serial.isPlugged() || millis() - t0 < 300)) delay(10);
   bool lastDrawDied = drawGuard == GUARD && esp_reset_reason() != ESP_RST_POWERON;
   drawGuard = 0;
   say("inkyFrame %s on the rev E carrier, start: reset reason %d", FRAME_VERSION, (int)esp_reset_reason());
@@ -1209,9 +1282,16 @@ void setup() {
 void loop() {
   static uint32_t lastBattery = 0, lastStatus = 0;
   pollButtons();
-  drainInbox();
   tickHotspot();
   tickPanel();
+  tickAdvertising();
+  tickPace();
+  static bool printShown = store->settings.batteryText;
+  if (store->settings.batteryText != printShown) {   // the setting was changed: show it, or take it away, now
+    printShown = store->settings.batteryText;
+    Held held;
+    rotator->redraw();
+  }
   if (millis() - lastBattery > 60000) {
     lastBattery = millis();
     readBattery();
@@ -1223,6 +1303,7 @@ void loop() {
   digitalWrite(PIN_XIAO_LED, service->pairingOpen() ? LOW : HIGH);
   while (Serial.available()) {
     int c = Serial.read();
+    work();
     if (c == 's') status();
     else if (c == 'c') {
       Held held;
@@ -1231,6 +1312,10 @@ void loop() {
     else if (c == 'f') {
       Held held;
       cardScan(true);
+    }
+    else if (c == 'h') {
+      handHz = handHz == 4000000 ? 10000000 : handHz == 10000000 ? 20000000 : handHz == 20000000 ? 26000000 : 4000000;
+      say("card scan: reads by hand at %lu Hz from now on", (unsigned long)handHz);
     }
     else if (c >= '0' && c <= '3') {
       driveLines(c - '0');
@@ -1246,5 +1331,5 @@ void loop() {
       ESP.restart();
     }
   }
-  delay(5);
+  drainInbox(20);   // rests here, and wakes at once when a phone writes
 }

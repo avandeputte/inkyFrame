@@ -10,7 +10,7 @@
 #include "rotator.h"
 #include "store.h"
 
-#define FRAME_VERSION "0.5.0"
+#define FRAME_VERSION "0.5.1"
 
 class Service {
  public:

@@ -143,6 +143,16 @@ int main(int argc, char **argv) {
       overlay::lowBattery(raw, arg == "1");
       printf("O %s\n", crypto::hex(raw, photo::FRAME_BYTES).c_str());
       free(raw);
+    } else if (c == 'B') {
+      // the battery level in small print on a white frame: "B <portrait 0/1> <percent> <beside 0/1>"
+      int portrait = 0, percent = 0, beside = 0;
+      sscanf(arg.c_str(), "%d %d %d", &portrait, &percent, &beside);
+      uint8_t *raw = (uint8_t *)malloc(photo::FRAME_BYTES);
+      memset(raw, 0x11, photo::FRAME_BYTES);
+      if (beside) overlay::lowBattery(raw, portrait);
+      overlay::batteryText(raw, portrait, percent, beside);
+      printf("B %s\n", crypto::hex(raw, photo::FRAME_BYTES).c_str());
+      free(raw);
     } else if (c == 'Y') {
       rotator->redraw();
     } else if (c == 'I') {

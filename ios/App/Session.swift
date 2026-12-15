@@ -33,6 +33,8 @@ struct FrameSettings: Equatable {
     var quietTo = 7 * 60
     var hang = Hang.landscape
     var paused = false
+    /// The battery level in small print on the frame's picture. Nil for a frame that has no such setting.
+    var batteryText: Bool?
 
     init() {}
 
@@ -47,12 +49,15 @@ struct FrameSettings: Equatable {
         }
         hang = Hang(json["hang"] as? String ?? "")
         paused = json["paused"] as? Bool ?? false
+        batteryText = json["battery_text"] as? Bool
     }
 
     var json: [String: Any] {
-        ["name": name, "interval": interval, "order": shuffle ? "shuffle" : "sequence",
-         "quiet": quiet && quietFrom != quietTo ? ["from": quietFrom, "to": quietTo] as Any : NSNull(),
-         "hang": hang.rawValue, "paused": paused]
+        var all: [String: Any] = ["name": name, "interval": interval, "order": shuffle ? "shuffle" : "sequence",
+                                  "quiet": quiet && quietFrom != quietTo ? ["from": quietFrom, "to": quietTo] as Any : NSNull(),
+                                  "hang": hang.rawValue, "paused": paused]
+        if let batteryText { all["battery_text"] = batteryText }
+        return all
     }
 }
 
@@ -204,6 +209,9 @@ final class Session: ObservableObject {
     }
 
     func apply(_ changed: FrameSettings) {
+        var changed = changed
+        // only a frame that has the setting is sent it: settings from the backup of another frame may carry it
+        if settings.batteryText == nil { changed.batteryText = nil }
         run {
             self.settings = FrameSettings(try await self.link.ask("set", changed.json).json)
             self.library.rename(self.saved.id, to: self.settings.name)
