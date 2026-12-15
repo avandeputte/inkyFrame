@@ -272,6 +272,154 @@ static void cardProbe(const char *when) {
       (unsigned long)(millis() - t));
 }
 
+// A sector read by hand, with everything the card said on the way: the driver says nothing when the data
+// does not come or comes damaged.
+struct HandRead {
+  uint8_t r1 = 0xFF, token = 0xFF;
+  uint32_t waitMs = 0;
+  int waited = 0;
+  bool crcOk = false;
+};
+
+static uint16_t crc16(const uint8_t *d, size_t n) {
+  uint16_t crc = 0;
+  for (size_t i = 0; i < n; i++) {
+    crc ^= (uint16_t)d[i] << 8;
+    for (int k = 0; k < 8; k++) crc = crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1;
+  }
+  return crc;
+}
+
+static bool handRead(uint32_t sector, uint8_t *out, HandRead &h, bool settle = true) {
+  uint8_t cmd[6] = {0x51, (uint8_t)(sector >> 24), (uint8_t)(sector >> 16), (uint8_t)(sector >> 8), (uint8_t)sector, 0};
+  cmd[5] = (crc7(cmd, 5) << 1) | 1;
+  h = HandRead();
+  SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(PIN_SD_CS, LOW);
+  if (settle) {
+    while (h.waited < 4000 && SPI.transfer(0xFF) != 0xFF) h.waited++;
+  } else {
+    SPI.transfer(0xFF);   // as the driver does: one byte, then the command
+  }
+  SPI.writeBytes(cmd, 6);
+  for (int k = 0; k < 10 && (h.r1 & 0x80); k++) h.r1 = SPI.transfer(0xFF);
+  if (h.r1 == 0) {
+    uint32_t t = millis();
+    do {
+      h.token = SPI.transfer(0xFF);
+    } while (h.token == 0xFF && millis() - t < 3000);
+    h.waitMs = millis() - t;
+    if (h.token == 0xFE) {
+      SPI.transferBytes(nullptr, out, 512);
+      uint16_t crc = SPI.transfer16(0xFFFF);
+      h.crcOk = crc == crc16(out, 512);
+    }
+  }
+  digitalWrite(PIN_SD_CS, HIGH);
+  SPI.transfer(0xFF);
+  SPI.endTransaction();
+  return h.r1 == 0 && h.token == 0xFE && h.crcOk;
+}
+
+static uint16_t le16(const uint8_t *p) { return p[0] | (p[1] << 8); }
+
+// Walks the card's file system by hand (boot sector, file table, the top folder, the photo folder and, when
+// asked, every sector of every photo) and names each sector that does not read cleanly or reads slowly.
+static void cardScan(bool files) {
+  if (!onCard) return;
+  static uint8_t sec[512], fat[512], dir[512];
+  HandRead h;
+  int bad = 0, total = 0;
+  uint32_t slowest = 0, t0 = millis();
+  auto get = [&](uint32_t sector, uint8_t *out, const char *what) -> bool {
+    bool ok = handRead(sector, out, h);
+    total++;
+    if (h.waitMs > slowest) slowest = h.waitMs;
+    if (!ok || h.waitMs > 50 || h.waited) {
+      if (!ok) bad++;
+      if (bad <= 30 || ok)
+        say("card scan: %s sector %lu: answer %02x, data mark %02x after %lu ms, %s, %d bytes before the card was quiet", what, (unsigned long)sector, h.r1,
+            h.token, (unsigned long)h.waitMs, h.crcOk ? "checksum right" : "CHECKSUM WRONG OR NO DATA", h.waited);
+    }
+    return ok;
+  };
+  if (!get(0, sec, "first")) return;
+  uint32_t part = memcmp(sec + 0x52, "FAT32", 5) ? le32(sec + 0x1BE + 8) : 0;
+  if (!get(part, sec, "boot")) return;
+  if (memcmp(sec + 0x52, "FAT32", 5)) {
+    say("card scan: not FAT32, nothing more to walk");
+    return;
+  }
+  uint32_t perCluster = sec[13], fatStart = part + le16(sec + 14), fatSize = le32(sec + 36), rootCluster = le32(sec + 44);
+  uint32_t dataStart = fatStart + sec[16] * fatSize;
+  say("card scan: FAT32 at sector %lu, %lu sectors a cluster, file table at %lu (%lu sectors), top folder in cluster %lu", (unsigned long)part,
+      (unsigned long)perCluster, (unsigned long)fatStart, (unsigned long)fatSize, (unsigned long)rootCluster);
+  uint32_t fatHeld = 0xFFFFFFFF;
+  auto next = [&](uint32_t cluster) -> uint32_t {   // 0 when the chain ends or the table cannot be read
+    uint32_t at = fatStart + cluster / 128;
+    if (at != fatHeld) {
+      if (!get(at, fat, "file table")) {
+        fatHeld = 0xFFFFFFFF;
+        return 0;
+      }
+      fatHeld = at;
+    }
+    uint32_t v = le32(fat + (cluster % 128) * 4) & 0x0FFFFFFF;
+    return v >= 2 && v < 0x0FFFFFF8 ? v : 0;
+  };
+  for (uint32_t i = 0; i < 16; i++) get(fatStart + i, fat, "file table");
+  fatHeld = fatStart + 15;
+  // the top folder: find the photo folder in it
+  uint32_t photoCluster = 0;
+  for (uint32_t c = rootCluster, n = 0; c && n < 4 && !photoCluster; c = next(c), n++)
+    for (uint32_t i = 0; i < perCluster && !photoCluster; i++) {
+      if (!get(dataStart + (c - 2) * perCluster + i, dir, "top folder")) continue;
+      for (int e = 0; e < 512; e += 32)
+        if (!memcmp(dir + e, "INKYFR~1   ", 11) && (dir[e + 11] & 0x10)) photoCluster = ((uint32_t)le16(dir + e + 20) << 16) | le16(dir + e + 26);
+    }
+  if (!photoCluster) {
+    say("card scan: the photo folder was not found in the top folder (%d sectors read, %d bad)", total, bad);
+    return;
+  }
+  int photosSeen = 0;
+  bool ended = false;
+  for (uint32_t c = photoCluster, n = 0; c && n < 8 && !ended; c = next(c), n++)
+    for (uint32_t i = 0; i < perCluster && !ended; i++) {
+      if (!get(dataStart + (c - 2) * perCluster + i, dir, "photo folder")) continue;
+      for (int e = 0; e < 512 && !ended; e += 32) {
+        if (dir[e] == 0) ended = true;
+        else if (dir[e] != 0xE5 && dir[e + 11] != 0x0F && !(dir[e + 11] & 0x18)) {
+          photosSeen++;
+          if (!files) continue;
+          uint32_t first = ((uint32_t)le16(dir + e + 20) << 16) | le16(dir + e + 26), size = le32(dir + e + 28);
+          int before = bad, sectors = 0;
+          uint32_t left = (size + 511) / 512;
+          for (uint32_t fc = first; fc && left; fc = next(fc))
+            for (uint32_t k = 0; k < perCluster && left; k++, left--, sectors++) get(dataStart + (fc - 2) * perCluster + k, sec, "photo");
+          say("card scan: file %.8s.%.3s, %lu bytes: %d sectors read, %d bad%s", (const char *)dir + e, (const char *)dir + e + 8, (unsigned long)size, sectors,
+              bad - before, left ? ", ITS CHAIN OF CLUSTERS ENDS EARLY" : "");
+        }
+      }
+    }
+  say("card scan: %d files in the photo folder; %d sectors read by hand, %d bad, slowest %lu ms (%lu ms in all)", photosSeen, total, bad, (unsigned long)slowest,
+      (unsigned long)(millis() - t0));
+  if (files) return;
+  // after a pause: the first read the way the driver does it, then by hand
+  uint32_t probe = dataStart + (photoCluster - 2) * perCluster;
+  for (int round = 0; round < 3; round++) {
+    delay(1500);
+    bool quick = handRead(probe, sec, h, false);
+    say("card scan: after a 1.5 s pause, a read with no settling first: %s (answer %02x, data mark %02x after %lu ms)", quick ? "right" : "WRONG", h.r1, h.token,
+        (unsigned long)h.waitMs);
+    bool driver = sd_read_raw(cardDrive, sec, probe);
+    bool hand = handRead(probe, sec, h);
+    say("card scan: then the driver's read %s, then by hand %s (%d bytes before the card was quiet)", driver ? "right" : "WRONG", hand ? "right" : "WRONG", h.waited);
+  }
+  delay(1500);
+  bool driver = sd_read_raw(cardDrive, sec, probe);
+  say("card scan: after a 1.5 s pause, the driver's read first: %s", driver ? "right" : "WRONG");
+}
+
 // ---------------------------------------------------------------- display power and the panel
 static void linesLow() {
   const int p[] = {PIN_CS0, PIN_CS1, PIN_DC, PIN_RST, PIN_SCK, PIN_MOSI, PIN_SD_CS, PIN_LED};
@@ -979,7 +1127,7 @@ void setup() {
   startCard();
   if (!LittleFS.begin(true)) say("the board's flash file system would not start");
   say("card: %s", cardNote.c_str());
-  cardProbe("start");
+  cardScan(false);
   readBattery();   // logs what it finds
 
   store = new Store(board, "/littlefs", onCard ? "/sd/inkyframe" : "/littlefs/photos");
@@ -1019,6 +1167,10 @@ void loop() {
     else if (c == 'c') {
       Held held;
       cardProbe("asked");
+    }
+    else if (c == 'f') {
+      Held held;
+      cardScan(true);
     }
     else if (c == 'p') {
       Held held;

@@ -1,5 +1,7 @@
 #include "store.h"
 
+#include <errno.h>
+
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
@@ -109,12 +111,21 @@ void Store::begin() {
   std::set<std::string> onDisk;
   std::vector<std::string> parts;
   DIR *dir = opendir(photosDir_.c_str());
+  bool listedAll = false;
   if (dir) {
+    errno = 0;
     while (struct dirent *e = readdir(dir)) {
       if (isOurName(e->d_name, 4, ".ifp")) onDisk.insert(std::string(e->d_name, 16));
       else if (strstr(e->d_name, ".part")) parts.push_back(e->d_name);
     }
+    listedAll = errno == 0;
     closedir(dir);
+  }
+  if (!listedAll) {
+    // a folder that cannot be read says nothing about which photos are there: forget none, delete none
+    logLine(env_, "the photo folder could not be listed: keeping the list of %u photos as it is", (unsigned)photos.size());
+    save();
+    return;
   }
   for (auto &p : parts) ::remove((photosDir_ + "/" + p).c_str());
   std::vector<PhotoEntry> kept;
@@ -137,7 +148,7 @@ void Store::begin() {
       struct stat st;
       int64_t t = stat(path(stray).c_str(), &st) == 0 ? (int64_t)st.st_mtime : env_.now();
       photos.push_back({stray, t, (uint32_t)n});
-    } else if (scratch) {
+    } else if (data && scratch) {   // read whole and not a photo; one that could not be read is left alone
       ::remove(path(stray).c_str());
     }
   }
