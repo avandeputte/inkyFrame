@@ -630,20 +630,46 @@ static void tickHotspot() {
 
 // ---------------------------------------------------------------- battery gauge (MAX17048 at 0x36)
 static bool wireUp = false;
+static int gaugeRead(uint8_t reg) {   // a 16-bit register, or -1
+  Wire.beginTransmission(0x36);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x36, 2) != 2) return -1;
+  int hi = Wire.read();
+  return (hi << 8) | Wire.read();
+}
+
+// The gauge learns the cell from the moment it is powered. With USB on the XIAO and no cell it is fed the
+// XIAO's 3.3 V and settles on 0 %; a cell plugged in later then still reads near 0 %. So a low figure
+// with a full-looking cell makes it start its estimate over (quick-start), and about 3.3 V at 0 % counts
+// as no cell at all (battery unknown).
 static void readBattery() {
+  static int quickStarts = 0;
   if (!wireUp) {
     wireUp = Wire.begin(PIN_SDA, PIN_SCL, 100000);
     Wire.setTimeOut(20);
   }
-  Wire.beginTransmission(0x36);
-  Wire.write(0x04);   // SOC: the high byte is whole percent
-  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x36, 2) != 2) {
+  int vcell = gaugeRead(0x02), soc = gaugeRead(0x04);
+  if (vcell < 0 || soc < 0) {
     batteryPercent = -1;
     return;
   }
-  int whole = Wire.read();
-  Wire.read();
-  batteryPercent = whole > 100 ? 100 : whole;
+  float volts = vcell * 78.125e-6f;
+  int whole = soc >> 8;
+  if (whole < 5 && volts > 3.6f && quickStarts < 3) {
+    quickStarts++;
+    Wire.beginTransmission(0x36);
+    Wire.write(0x06);
+    Wire.write(0x40);   // MODE: quick-start
+    Wire.write(0x00);
+    Wire.endTransmission();
+    delay(300);
+    soc = gaugeRead(0x04);
+    whole = soc < 0 ? 0 : soc >> 8;
+    say("battery gauge: %.2f V read as under 5 %%, so it started its estimate over: now %d %%", volts, whole);
+  }
+  int before = batteryPercent;
+  batteryPercent = (whole == 0 && volts < 3.35f) ? -1 : (whole > 100 ? 100 : whole);
+  if (batteryPercent != before) say("battery: %.2f V, %s", volts, batteryPercent < 0 ? "no cell (level unknown)" : (String(batteryPercent) + " %").c_str());
 }
 
 // ---------------------------------------------------------------- buttons
@@ -824,8 +850,7 @@ void setup() {
   startCard();
   if (!LittleFS.begin(true)) say("the board's flash file system would not start");
   say("card: %s", cardNote.c_str());
-  readBattery();
-  say("battery gauge: %s", batteryPercent < 0 ? "does not answer (battery level unknown)" : (String(batteryPercent) + " %").c_str());
+  readBattery();   // logs what it finds
 
   store = new Store(board, "/littlefs", onCard ? "/sd/inkyframe" : "/littlefs/photos");
   store->begin();
