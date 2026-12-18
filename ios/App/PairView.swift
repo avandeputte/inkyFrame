@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Finds frames nearby and pairs with one. The frame only agrees while its pairing window is open (button A held two seconds).
+/// Finds frames nearby and pairs with one. The frame only agrees while its pairing window is open (its button held two seconds).
 struct PairView: View {
     @EnvironmentObject private var link: FrameLink
     @EnvironmentObject private var library: Library
@@ -10,7 +10,7 @@ struct PairView: View {
 
     @State private var chosen: FrameLink.Found?
     @State private var waitingForButton = false
-    @State private var button = "A"  // D on older frame software, known once the frame has said hello
+    @State private var button = "the button"  // "button D" on older frame software, known once the frame has said hello
     @State private var problem: String?
     @State private var work: Task<Void, Never>?
 
@@ -20,7 +20,7 @@ struct PairView: View {
                 if let chosen {
                     Section {
                         if waitingForButton {
-                            Label("Hold button \(button) on the frame for two seconds.", systemImage: "hand.point.up.left")
+                            Label("Hold \(button) on the frame for two seconds.", systemImage: "hand.point.up.left")
                         }
                         HStack {
                             ProgressView()
@@ -46,7 +46,7 @@ struct PairView: View {
                             }
                         }
                     } footer: {
-                        Text("The frame has to be switched on and within a few metres. A frame on a battery sleeps between photos: press button A on it to wake it.")
+                        Text("The frame has to be switched on and within a few metres. A frame on a battery sleeps between photos: press the button on it to wake it.")
                     }
                 }
                 if let problem {
@@ -113,7 +113,7 @@ struct PairView: View {
             } catch {
                 link.disconnect()
                 if (error as? FrameError)?.code == "pairing_closed" {
-                    problem = "Hold button \(button) on the frame for two seconds, then try again."
+                    problem = "Hold \(button) on the frame for two seconds, then try again."
                 } else {
                     problem = error.localizedDescription
                 }

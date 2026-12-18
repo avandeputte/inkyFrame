@@ -318,7 +318,7 @@ struct BatteryLabel: View {
     }
 }
 
-/// Shown while the app reaches for the frame. A frame on a battery has its radio off until button A is pressed,
+/// Shown while the app reaches for the frame. A frame on a battery has its radio off until its button is pressed,
 /// so after a few seconds the screen says so.
 private struct Connecting: View {
     @State private var slow = false
@@ -327,7 +327,7 @@ private struct Connecting: View {
         VStack(spacing: 16) {
             ProgressView("Connecting…")
             if slow {
-                Text("A frame on a battery sleeps between photos. Press button A on the frame to wake it.")
+                Text("A frame on a battery sleeps between photos. Press the button on the frame to wake it.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

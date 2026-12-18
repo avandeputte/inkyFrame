@@ -8,11 +8,11 @@ struct FrameError: LocalizedError {
     var errorDescription: String? {
         switch code {
         case "unpaired": return "The frame does not know this \(Device.name) any more. Pair it again."
-        case "pairing_closed": return "Hold button A on the frame for two seconds, then try again."
+        case "pairing_closed": return "Hold the button on the frame for two seconds, then try again."
         case "full": return "The frame's storage is full."
         case "bad_photo", "bad_size", "bad_hash": return "The photo did not arrive whole. Try again."
         case "timeout": return "The frame did not answer."
-        case "unreachable": return "The frame was not found. A frame on a battery sleeps between photos: press button A on it, then try again."
+        case "unreachable": return "The frame was not found. A frame on a battery sleeps between photos: press the button on it, then try again."
         case "disconnected": return "The connection to the frame was lost."
         case "bluetooth": return "Bluetooth is off or not allowed for this app."
         case "not_found": return "That photo is no longer on the frame."
@@ -30,13 +30,14 @@ struct Hello {
 }
 
 extension Hello {
-    /// The button that opens pairing when held: A, or D on frame software from before button A did everything
-    /// (0.7.0 on the ESP32 frame, 0.4.0 on the Raspberry Pi one).
+    /// How the app names the button that opens pairing when held. A frame has one button in use, so it is
+    /// "the button"; frame software from before that (0.7.0 on the ESP32 frame, 0.4.0 on the Raspberry Pi
+    /// one) pairs with button D of four.
     var pairingButton: String {
         let mine = version.split(separator: ".").map { Int($0) ?? 0 }
-        if mine.isEmpty { return "A" }
+        if mine.isEmpty { return "the button" }
         let first = hardware == "esp32" ? [0, 7, 0] : [0, 4, 0]
-        return mine.lexicographicallyPrecedes(first) ? "D" : "A"
+        return mine.lexicographicallyPrecedes(first) ? "button D" : "the button"
     }
 }
 
