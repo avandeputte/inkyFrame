@@ -55,7 +55,8 @@ void batteryText(uint8_t *frame, bool portrait, int percent, bool beside) {
   if (percent >= 10) glyphs[count++] = (percent / 10) % 10;
   glyphs[count++] = percent % 10;
   glyphs[count++] = 10;
-  const int BLACK = 0, dot = 3, gap = 3, pad = 6, margin = 20;
+  // each dot of a glyph two panel dots square: figures 14 dots high, 2.4 mm on the 13.3 inch panel
+  const int BLACK = 0, dot = 2, gap = 2, pad = 4, margin = 20;
   const int width = portrait ? 1200 : 1600, height = portrait ? 1600 : 1200;
   int patchW = count * 5 * dot + (count - 1) * gap + 2 * pad, patchH = 7 * dot + 2 * pad;
   int px = width - margin - patchW - (beside ? 84 + 6 : 0), py = height - margin - patchH;

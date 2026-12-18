@@ -1,3 +1,3 @@
 """inkyFrame: a photo frame on an Inky Impression 13.3 that never joins a network."""
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"

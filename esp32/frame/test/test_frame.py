@@ -341,6 +341,24 @@ def test_small_mtu_and_long_list(frame):
     assert phone.ask("status")["ok"]  # the frame keeps to 512
 
 
+def test_one_button_by_how_long_it_is_held(frame):
+    def run(edges, until):
+        """What the button asks for, with (ms, pressed) edges and a look every 100 ms, as main.cpp's loop."""
+        return frame.cmd("H " + " ".join("%d:%d" % (ms, pressed) for ms, pressed in edges) + " %d" % until)
+
+    assert run([(0, 1), (500, 0)], 3000) == ["A press 800"]  # known once it has been up for 0.3 s
+    assert run([(0, 1), (1900, 0)], 3000) == ["A press 2200"]
+    assert run([(0, 1), (2500, 0)], 5000) == ["A pair 2800"]  # two seconds and let go
+    assert run([(0, 1), (9500, 0)], 12000) == ["A pair 9800"]  # not quite ten
+    assert run([(0, 1), (12000, 0)], 14000) == ["A reset 10000"]  # without waiting for the release
+    assert run([(0, 1), (1500, 0), (1600, 1), (2600, 0)], 5000) == ["A pair 2900"]  # a finger that slipped
+    assert run([(0, 1), (300, 0), (1000, 1), (1200, 0)], 3000) == ["A press 600", "A press 1500"]  # two presses
+    # the press that woke a sleeping frame began before the program's clock did (main.cpp sets it 300 ms back)
+    assert frame.cmd("H back:300 1600:0 3000") == ["A press 1900"]
+    assert frame.cmd("H back:300 1800:0 3000") == ["A pair 2100"]  # a sleeping frame is woken and paired in one hold
+    assert frame.cmd("H back:300 12000") == ["A reset 9700"]
+
+
 def test_reset_keeps_how_it_hangs(frame):
     phone = paired(frame)
     phone.ask("set", hang="portrait", name="Hall")
@@ -461,17 +479,17 @@ def test_battery_level_in_small_print_sits_in_the_same_corner(frame):
             inks = upright(portrait, percent, 0)
             height, width = inks.shape
             ys, xs = numpy.nonzero(inks == 0)
-            assert len(ys) == 9 * sum(dots[ch] for ch in text)  # each dot three by three
-            assert width - 110 < xs.min() and xs.max() < width - 20
-            assert height - 60 < ys.min() and ys.max() < height - 20
-            assert ys.max() - ys.min() + 1 == 21  # very small: 21 of the panel's 1200 or 1600 lines
+            assert len(ys) == 4 * sum(dots[ch] for ch in text)  # each dot two by two
+            assert width - 80 < xs.min() and xs.max() < width - 20
+            assert height - 45 < ys.min() and ys.max() < height - 20
+            assert ys.max() - ys.min() + 1 == 14  # very small: 14 of the panel's 1200 or 1600 lines
             assert set(numpy.unique(inks)) == {0, 1}
         # with the red battery: the print moves to its left, and neither covers the other
         inks = upright(portrait, 14, 1)
         height, width = inks.shape
         _, black = numpy.nonzero(inks == 0)
         _, red = numpy.nonzero(inks == 3)
-        assert len(black) == 9 * (dots["1"] + dots["4"] + dots["%"]) and len(red) > 200
+        assert len(black) == 4 * (dots["1"] + dots["4"] + dots["%"]) and len(red) > 200
         assert black.max() < red.min() and width - 100 < red.min()
 
 

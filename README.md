@@ -36,10 +36,13 @@ The frame shows "No photos yet" until the app sends some.
 | button | does |
 |---|---|
 | A | next photo |
+| A, held 2 seconds | lets one phone pair, for two minutes |
+| A, held 10 seconds | resets the frame: every paired phone, every photo and the settings are gone, and the panel says how to pair |
 | B | previous photo |
 | C | pause or resume |
-| D, held 2 seconds | lets one phone pair, for two minutes |
-| D, held 10 seconds | resets the frame: every paired phone, every photo and the settings are gone, and the panel says how to pair |
+
+Button A alone is enough to run a frame. Button D holds as A does. A frame on a battery (the ESP32 one) sleeps between
+photos with its radio off: there a press of A wakes it, and a press while it is awake shows the next photo.
 
 Without the app, on the Pi itself:
 
@@ -69,7 +72,7 @@ brew install xcodegen && xcodegen
 open inkyFrame.xcodeproj
 ```
 
-Run it on an iPhone or an iPad (the simulator has no Bluetooth). Tap Add a frame, pick the frame, hold button D on the frame
+Run it on an iPhone or an iPad (the simulator has no Bluetooth). Tap Add a frame, pick the frame, hold button A on the frame
 for two seconds when the app asks. The first time, the app then asks for the frame's name, how it hangs, how often
 the photo changes and its quiet hours. After that the app connects by itself.
 

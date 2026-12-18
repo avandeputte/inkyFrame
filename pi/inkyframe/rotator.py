@@ -84,7 +84,7 @@ class Rotator:
                 lines = ["No photos yet", "Add photos in the inkyFrame app", "on your iPhone or iPad"]
             else:
                 # no line wider than the short side of the panel (1200 dots)
-                lines = ["Ready to pair", "Open the inkyFrame app on your iPhone", "or iPad, tap Add a frame, then hold button D",
+                lines = ["Ready to pair", "Open the inkyFrame app on your iPhone", "or iPad, tap Add a frame, then hold button A",
                          "on this frame for two seconds."]
             notice = ("notice", lines[0], hang)
             if self._on_panel != notice:

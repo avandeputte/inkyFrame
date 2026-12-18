@@ -91,7 +91,7 @@ struct FramesView: View {
                     forgetting = nil
                 }
             } message: {
-                Text("The app drops this frame. Nothing on the frame changes. To use it again, add it with button D.")
+                Text("The app drops this frame. Nothing on the frame changes. To use it again, pair it again from Add a frame.")
             }
         }
         // the frame's screen opens once the sheet is gone: a screen that shows up under a closing sheet cannot

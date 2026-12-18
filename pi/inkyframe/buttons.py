@@ -9,19 +9,20 @@ log = logging.getLogger("inkyframe.buttons")
 
 PINS = {"A": 5, "B": 6, "C": 25, "D": 24}
 PAIR_HOLD, RESET_HOLD = 2.0, 10.0
-LET_GO = 0.3  # D counts as let go once it has been up this long: a finger that slips for an instant still holds
+LET_GO = 0.3  # a button counts as let go once it has been up this long: a finger that slips for an instant still holds
 
 
 class Hold:
-    """Button D: held two seconds and let go it opens pairing, held ten seconds it resets the frame."""
+    """What a button asks for, told from how long it is held: let go within two seconds it is a press, let go
+    after two seconds it opens pairing, and at ten seconds, still down, it resets the frame."""
 
     def __init__(self):
-        self.down = None  # when D went down
+        self.down = None  # when the button went down
         self.up = None  # when it came up again, until that has lasted LET_GO
 
     @property
     def watching(self):
-        """Whether `tick` has to be called soon: D is down, or has only just come up."""
+        """Whether `tick` has to be called soon: the button is down, or has only just come up."""
         return self.down is not None
 
     def edge(self, pressed, now):
@@ -33,7 +34,7 @@ class Hold:
             self.up = now
 
     def tick(self, now):
-        """What D has just asked for: "pair", "reset" or None."""
+        """What the button has just asked for: "press", "pair", "reset" or None."""
         if self.down is None:
             return None
         if self.up is not None:
@@ -41,7 +42,7 @@ class Hold:
                 return None
             held = self.up - self.down
             self.down = self.up = None
-            return "pair" if held >= PAIR_HOLD else None
+            return "pair" if held >= PAIR_HOLD else "press"
         if now - self.down >= RESET_HOLD:
             # the button is still down: its release, when it comes, finds nothing to end
             self.down = None
@@ -50,7 +51,11 @@ class Hold:
 
 
 def watch(loop, on_press, on_pair, on_reset):
-    """Call on_press("A" | "B" | "C") for a press, on_pair() and on_reset() for D held; all on the event loop."""
+    """Call on_press("A" | "B" | "C") for a press, on_pair() and on_reset() for a hold; all on the event loop.
+
+    Button A alone is enough: a press shows the next photo, held two seconds it opens pairing, held ten seconds it
+    resets the frame. D holds as A does (a press of D does nothing), as it always did.
+    """
     try:
         import gpiod
         import gpiodevice
@@ -69,22 +74,26 @@ def watch(loop, on_press, on_pair, on_reset):
     def run():
         from gpiod.line import Value
 
-        hold = Hold()
+        holds = {"A": Hold(), "D": Hold()}
         while True:
-            # while D is down, look every 100 ms so a long hold acts without waiting for the release
-            if request.wait_edge_events(timedelta(milliseconds=100) if hold.watching else None):
+            # while A or D is down, look every 100 ms so a long hold acts without waiting for the release
+            watching = any(hold.watching for hold in holds.values())
+            if request.wait_edge_events(timedelta(milliseconds=100) if watching else None):
                 for event in request.read_edge_events():
                     name = names[event.line_offset]
                     pressed = request.get_value(event.line_offset) == Value.INACTIVE
-                    if name == "D":
-                        hold.edge(pressed, time.monotonic())
+                    if name in holds:
+                        holds[name].edge(pressed, time.monotonic())
                     elif pressed:
                         loop.call_soon_threadsafe(on_press, name)
-            asked = hold.tick(time.monotonic())
-            if asked == "pair":
-                loop.call_soon_threadsafe(on_pair)
-            elif asked == "reset":
-                loop.call_soon_threadsafe(on_reset)
+            for name, hold in holds.items():
+                asked = hold.tick(time.monotonic())
+                if asked == "press" and name == "A":
+                    loop.call_soon_threadsafe(on_press, name)
+                elif asked == "pair":
+                    loop.call_soon_threadsafe(on_pair)
+                elif asked == "reset":
+                    loop.call_soon_threadsafe(on_reset)
 
     thread = threading.Thread(target=run, name="buttons", daemon=True)
     thread.start()

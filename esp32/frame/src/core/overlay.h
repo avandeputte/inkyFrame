@@ -7,7 +7,7 @@ namespace overlay {
 // (portrait: upright, the panel's own top edge on the right). frame is the 960,000 panel bytes.
 void lowBattery(uint8_t *frame, bool portrait);
 
-// The battery level in very small print, such as 64%, black on a white patch in the same corner; to the
+// The battery level in very small print (2.4 mm high), such as 64%, black on a white patch in the same corner; to the
 // left of the red battery when that is drawn too (beside).
 void batteryText(uint8_t *frame, bool portrait, int percent, bool beside);
 }

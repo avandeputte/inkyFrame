@@ -74,7 +74,7 @@ again), `pairing_closed`, `not_found`, `full`, `busy`, `bad_size`, `bad_hash`, `
 | `hello` | `mtu`: largest notification the phone takes | `proto` 1, `id` frame id, `name`, `hw` (`pi`, `esp32`), `version`, `pairing` (window open), `s` new session |
 | `pair` | `pub`: X25519 public key, base64; `name`: the phone's name | `pub`: the frame's, base64; `kid`: 8 hex digits |
 
-`pair` only works while the pairing window is open (hold button D for two seconds; it stays open two minutes and
+`pair` only works while the pairing window is open (hold button A for two seconds; it stays open two minutes and
 closes after one phone pairs). Both sides derive the key with HKDF-SHA256: input the X25519 shared secret, salt the
 frame id as UTF-8, info `inkyFrame pair 1`, 32 bytes. A frame keeps up to 8 phones and drops the oldest.
 
@@ -137,6 +137,8 @@ The app joins it, sends or fetches, and says `hotspot_off` over Bluetooth. The f
 
 ## Buttons
 
-A next, B previous, C pause or resume, D held two seconds opens pairing, D held ten seconds resets the frame: every phone,
-every photo and the settings are gone (how it hangs and its id are kept). A frame without photos says on its panel
+A next, B previous, C pause or resume. A held two seconds and let go opens pairing; A held ten seconds resets the frame:
+every phone, every photo and the settings are gone (how it hangs and its id are kept). D holds as A does. On a frame
+that sleeps with its radio off (the ESP32 one), a press of A wakes it and does nothing more; pressed while the frame
+is awake it shows the next photo. A hold that starts on a sleeping frame counts from the press that woke it. A frame without photos says on its panel
 what to do next: how to pair while no phone is paired, otherwise to add photos.

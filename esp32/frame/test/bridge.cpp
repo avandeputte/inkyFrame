@@ -1,6 +1,9 @@
 // The frame's logic on a computer, driven line by line from test_frame.py:
 //   R hex  bytes written to RX            D hex  bytes written to DATA
-//   P      button D held two seconds      W      button D held ten seconds
+//   P      button A held two seconds      W      button A held ten seconds
+//   H ms:0|1 ... until   one button's line going down (1) and up (0) at those times, looked at every
+//                        100 ms until `until`: answers "A what ms" for each thing the hold asks for
+//                        ("back:300" first: the button went down 300 ms before the clock started)
 //   K hex  a photo file from the hotspot  T s    the clock (epoch seconds)   M ms  milliseconds since start
 //   J      the panel is free: what does it draw (it is then drawn)        N     next change
 //   G json store.set                      C s    store.changed              Z m   store.tz
@@ -14,7 +17,10 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "../src/core/buttons.h"
 #include "../src/core/crypto.h"
 #include "../src/core/overlay.h"
 #include "../src/core/photo.h"
@@ -85,6 +91,28 @@ int main(int argc, char **argv) {
       std::string bytes = unhexAll(arg);
       if (c == 'R') service->onRx((const uint8_t *)bytes.data(), bytes.size());
       else service->onData((const uint8_t *)bytes.data(), bytes.size());
+    } else if (c == 'H') {
+      Hold hold;
+      std::vector<std::pair<uint32_t, bool>> edges;
+      uint32_t until = 0;
+      size_t at = 0;
+      while (at < arg.size()) {
+        size_t end = arg.find(' ', at);
+        if (end == std::string::npos) end = arg.size();
+        std::string word = arg.substr(at, end - at);
+        size_t colon = word.find(':');
+        if (word.compare(0, 5, "back:") == 0) hold.edge(true, 0u - (uint32_t)atoll(word.c_str() + 5));   // down before the clock started
+        else if (colon == std::string::npos) until = (uint32_t)atoll(word.c_str());
+        else edges.push_back({(uint32_t)atoll(word.c_str()), word[colon + 1] == '1'});
+        at = end + 1;
+      }
+      size_t next = 0;
+      for (uint32_t now = 0; now <= until; now += 100) {
+        for (; next < edges.size() && edges[next].first <= now; next++) hold.edge(edges[next].second, edges[next].first);
+        Hold::Asked what = hold.tick(now);
+        if (what != Hold::NOTHING) printf("A %s %u\n", what == Hold::PRESS ? "press" : what == Hold::PAIR ? "pair" : "reset", (unsigned)now);
+      }
+      if (hold.watching()) printf("A watching\n");
     } else if (c == 'P') {
       service->openPairing();
     } else if (c == 'W') {

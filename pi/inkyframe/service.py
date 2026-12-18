@@ -60,7 +60,7 @@ class Service:
         return time.monotonic() < self.pairing_until
 
     def reset(self):
-        """Button D held ten seconds: the frame as it was new, and the panel says how to pair."""
+        """Button A (or D) held ten seconds: the frame as it was new, and the panel says how to pair."""
         self.pairing_until = 0.0
         self.session = secrets.token_hex(8)
         self.last_n = {}

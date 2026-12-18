@@ -94,7 +94,7 @@ async def _run(args):
                 rotator.poke()
 
         def reset():
-            log.info("button D held ten seconds: every phone, photo and setting is gone")
+            log.info("button held ten seconds: every phone, photo and setting is gone")
             service.reset()
 
         buttons.watch(loop, pressed, service.open_pairing, reset)

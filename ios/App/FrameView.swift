@@ -132,7 +132,7 @@ struct FrameView: View {
                 }
             }
         } message: {
-            Text("The app drops this frame. Nothing on the frame changes. To use it again, add it with button D.")
+            Text("The app drops this frame. Nothing on the frame changes. To use it again, pair it again from Add a frame.")
         }
         .alert("That did not work", isPresented: Binding(get: { session.problem != nil }, set: { if !$0 { session.problem = nil } })) {
             Button("OK", role: .cancel) {}

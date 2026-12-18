@@ -6,17 +6,22 @@
 //
 // It runs on a battery, so it sleeps: the radio is off until a button is pressed, and between photo changes
 // the whole board is in deep sleep with the display rail off. The clock wakes it for the next change (it
-// draws and sleeps again, radio off); any button wakes it sooner and turns Bluetooth on, for five minutes
-// after the last press or the last word from a phone (thirty with a phone connected). The press that
-// wakes it counts: A next photo, B the one before, C pause, D nothing but the waking. With a computer on
-// the XIAO's USB socket it stays awake, so that it can be flashed and read.
+// draws and sleeps again, radio off); any button wakes it sooner and turns Bluetooth on, for three minutes
+// after the last press or the last word from a phone (ten with a phone connected). While the panel redraws
+// and while the display rail is emptied it sleeps lightly (see dozing).
+//
+// Button A alone is enough to run it: a press wakes it (and, once it is awake, shows the next photo), held
+// two seconds it opens pairing, held ten seconds it resets the frame. B shows the photo before, C pauses,
+// D holds as A does. With a computer on the XIAO's USB socket it stays awake, so that it can be flashed
+// and read.
 //
 // Photos live on the microSD card when a FAT32 card is in the slot (folder inkyframe), otherwise in the
 // board's own flash (room for a few dozen). Settings and paired phones are always in the board's flash.
 //
 // Over the XIAO's USB port (115200) it logs what it does; send "s" for a status line, "p" to open pairing
-// (as holding button D for two seconds), "b" for Bluetooth on (as a button press), "n" for the next photo,
-// "z" to sleep now, "Z" to sleep for half a minute, "r" to restart.
+// (as holding button A for two seconds), "b" for Bluetooth on (as a button press), "n" for the next photo,
+// "z" to sleep now, "Z" to sleep for half a minute, "d" to doze during a redraw with a computer attached too,
+// "r" to restart.
 //
 // It never switches the 5 V output on: that output feeds the XIAO's own USB socket.
 
@@ -31,6 +36,7 @@
 #include <esp_http_server.h>
 #include <sys/time.h>
 
+#include "core/buttons.h"
 #include "core/crypto.h"
 #include "core/overlay.h"
 #include "core/photo.h"
@@ -502,6 +508,75 @@ static void linesLow() {
   pinMode(PIN_BUSY, INPUT);
 }
 
+// ---------------------------------------------------------------- dozing
+// Two waits make up most of the time the frame is awake for a photo change: the panel's redraw (half a
+// minute in which this chip only watches BUSY) and the emptying of the display rail (three seconds). For
+// both the chip sleeps lightly: the processor and its clocks stop, the pins keep their levels, memory is
+// kept, and the program carries on where it was. That takes about a twentieth of the current of waiting
+// awake (an estimate from the chip's data sheet, not measured on this board).
+//
+// Only while no radio has been started since the last start and no computer is listening on USB: light
+// sleep would take both away. Serial "d" lets it doze with a computer attached, to see it work; the port
+// goes away during each doze.
+static BLEServer *bleServer;
+static String wifiState = "off";   // the hotspot: off, starting, on or failed
+static bool hotspotWanted = false;
+static uint32_t dozedMs = 0;              // since this start
+static bool dozeAttached = false;
+static bool wakeHoldWatched = false;      // the interrupt of setup is on the button that woke the frame
+static volatile bool panelWaiting = false;   // the panel is redrawing: nothing to do but wait for BUSY
+static const int BUTTON_LINES[] = {PIN_SW_A, PIN_SW_B, PIN_SW_C, PIN_SW_D};
+// held as they are through a doze, whatever the chip does with its pads: above all the display's power
+// and its reset, which must not move while the panel redraws
+static const int KEPT_LINES[] = {PIN_EPD_PWR, PIN_RST, PIN_CS0, PIN_CS1, PIN_SD_CS, PIN_DC, PIN_5V_EN};
+
+static bool aButtonIsDown() {
+  for (int pin : BUTTON_LINES)
+    if (digitalRead(pin) == 0) return true;
+  return false;
+}
+
+static bool mayDoze() {
+  return !bleServer && wifiState == "off" && !hotspotWanted && !wakeHoldWatched && (dozeAttached || !Serial.isPlugged()) && !aButtonIsDown();
+}
+
+// Light sleep for up to ms. It ends sooner when a button goes down, and when BUSY reads busyEnds (0 or 1;
+// -1: BUSY is not watched).
+static void doze(uint32_t ms, int busyEnds) {
+  if (ms < 20) {
+    delay(ms);
+    return;
+  }
+  for (int pin : KEPT_LINES) gpio_hold_en((gpio_num_t)pin);
+  for (int pin : BUTTON_LINES) gpio_wakeup_enable((gpio_num_t)pin, GPIO_INTR_LOW_LEVEL);
+  if (busyEnds >= 0) gpio_wakeup_enable((gpio_num_t)PIN_BUSY, busyEnds ? GPIO_INTR_HIGH_LEVEL : GPIO_INTR_LOW_LEVEL);
+  esp_sleep_enable_gpio_wakeup();
+  esp_sleep_enable_timer_wakeup((uint64_t)ms * 1000ULL);
+  uint32_t t = millis();
+  esp_light_sleep_start();
+  dozedMs += millis() - t;
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);   // the long sleep sets its own
+  for (int pin : BUTTON_LINES) {
+    gpio_wakeup_disable((gpio_num_t)pin);
+    gpio_set_intr_type((gpio_num_t)pin, GPIO_INTR_DISABLE);
+  }
+  if (busyEnds >= 0) {
+    gpio_wakeup_disable((gpio_num_t)PIN_BUSY);
+    gpio_set_intr_type((gpio_num_t)PIN_BUSY, GPIO_INTR_DISABLE);
+  }
+  for (int pin : KEPT_LINES) gpio_hold_dis((gpio_num_t)pin);
+}
+
+// Waits ms, dozing when that is allowed. A button pressed meanwhile is seen afterwards, by the loop.
+static void rest(uint32_t ms) {
+  uint32_t t = millis();
+  while (millis() - t < ms) {
+    uint32_t left = ms - (millis() - t);
+    if (mayDoze()) doze(left, -1);
+    else delay(left < 20 ? left : 20);
+  }
+}
+
 // The display rail feeds the panel, the card and the I2C pull-ups. It is switched off and emptied first
 // (440 uF and no discharge path), so that a card that was half powered starts clean, then on for good.
 static const uint32_t RAIL_EMPTY_MS = 3000;
@@ -518,7 +593,7 @@ static bool powerDisplay(bool afterSleep) {
   // In full at a wake from sleep too, although the rail was emptied before the sleep: switched on after
   // 50 ms instead, the panel held BUSY low and took no picture until the next restart (4 wakes of 4; with
   // the three seconds, 2 of 2 drew).
-  delay(RAIL_EMPTY_MS);
+  rest(RAIL_EMPTY_MS);
   pinMode(PIN_SDA, INPUT);
   pinMode(PIN_SCL, INPUT);
   digitalWrite(PIN_EPD_PWR, HIGH);
@@ -646,6 +721,7 @@ static bool drawPanel(const uint8_t *frame, String &note) {
     note += "BUSY never went low after the refresh command; ";
     vTaskDelay(pdMS_TO_TICKS(45000));   // in case it is redrawing after all: never cut it off in the middle
   } else {
+    panelWaiting = true;   // the loop may doze until BUSY comes back (tickDoze)
     while (millis() - t < 70000) {
       if (digitalRead(PIN_BUSY)) {
         done = millis() - t;
@@ -653,6 +729,7 @@ static bool drawPanel(const uint8_t *frame, String &note) {
       }
       vTaskDelay(pdMS_TO_TICKS(10));
     }
+    panelWaiting = false;
     if (done < 0) {
       ok = false;
       note += "BUSY still low 70 s after the refresh command; ";
@@ -692,11 +769,8 @@ const uint32_t GUARD = 0xD7A31E55;
 
 // ---------------------------------------------------------------- the board, for the frame's logic
 static BLECharacteristic *txChar;
-static BLEServer *bleServer;
 static volatile bool congested = false;
 
-static String wifiState = "off";   // the hotspot: off, starting, on or failed
-static bool hotspotWanted = false;
 static uint32_t hotspotTouched = 0;
 static HotspotDetails hotspot;
 static httpd_handle_t http = nullptr;
@@ -769,11 +843,13 @@ struct Naps {
   uint32_t mark;
   uint32_t byClock, byButton;   // times woken
   uint32_t asleep, awake;       // seconds, since the power came on
+  uint32_t dozed;               // seconds of the awake time spent in light sleep (see doze)
+  uint32_t drawn, notDrawn;     // redraws that the panel took, and that it did not
   int64_t sleptAt;
   char onPanel[48];             // what the panel shows: it keeps its picture with the power off
 };
 RTC_NOINIT_ATTR Naps naps;
-const uint32_t NAP_MARK = 0x51EE9A02;   // a new number whenever Naps changes its shape
+const uint32_t NAP_MARK = 0x51EE9A03;   // a new number whenever Naps changes its shape
 
 // ---------------------------------------------------------------- pace
 // The processor runs at 80 MHz, the least Bluetooth allows, and at 240 MHz only while there is work: a phone
@@ -1123,57 +1199,32 @@ static void readBattery() {
 
 // ---------------------------------------------------------------- buttons
 // A press pulls the line to ground; it counts once the line has been low for 30 ms.
+//
+// Button A does everything a frame needs from a finger (core/buttons.h tells the three apart):
+//   a press            wakes the frame: Bluetooth comes on, the photo stays. With the frame already awake
+//                      (Bluetooth on), a press shows the next photo.
+//   held two seconds   and let go: pairing is open for two minutes. From a sleeping frame too, in one go.
+//   held ten seconds   the frame is reset: every phone, photo and setting is gone.
+// B shows the photo before, C pauses, and D holds as A does (its press only wakes), as it always did.
 struct Button {
   int pin;
   char name;
+  bool holds;       // A and D: what they ask depends on how long they are held
   bool down;
   uint32_t since;
+  bool woke;        // this press found the radio off: it wakes, and does nothing more
+  Hold hold;
 };
-static Button buttons[4] = {{PIN_SW_A, 'A', false, 0}, {PIN_SW_B, 'B', false, 0}, {PIN_SW_C, 'C', false, 0}, {PIN_SW_D, 'D', false, 0}};
+static Button buttons[4] = {{PIN_SW_A, 'A', true}, {PIN_SW_B, 'B', false}, {PIN_SW_C, 'C', false}, {PIN_SW_D, 'D', true}};
 
-// Button D: held two seconds and let go it opens pairing, held ten seconds it resets the frame.
-// (pi/inkyframe/buttons.py Hold, in milliseconds.)
-struct Hold {
-  static const uint32_t PAIR_HOLD = 2000, RESET_HOLD = 10000, LET_GO = 300;
-  bool isDown = false, isUp = false;
-  uint32_t down = 0, up = 0;
-  void edge(bool pressed, uint32_t now) {
-    if (pressed) {
-      if (!isDown) {
-        isDown = true;
-        down = now;
-      }
-      isUp = false;
-    } else if (isDown && !isUp) {
-      isUp = true;
-      up = now;
-    }
-  }
-  const char *tick(uint32_t now) {
-    if (!isDown) return nullptr;
-    if (isUp) {
-      if (now - up < LET_GO) return nullptr;
-      uint32_t held = up - down;
-      isDown = isUp = false;
-      return held >= PAIR_HOLD ? "pair" : nullptr;
-    }
-    if (now - down >= RESET_HOLD) {
-      isDown = false;   // still down: its release finds nothing to end
-      return "reset";
-    }
-    return nullptr;
-  }
-};
-static Hold holdD;
-
+// B and C, which act as they go down.
 static void pressed(char name) {
   say("button %c", name);
   advKick = true;
   work();
   reach();
   Held held;
-  if (name == 'A') rotator->step(+1);
-  else if (name == 'B') rotator->step(-1);
+  if (name == 'B') rotator->step(-1);
   else if (name == 'C') {
     JsonDocument doc;
     doc["paused"] = !store->settings.paused;
@@ -1183,37 +1234,67 @@ static void pressed(char name) {
   }
 }
 
+// A or D going down: the frame wakes at once, whatever the hold turns out to be.
+static void heldDown(Button &b, uint32_t since) {
+  if (!b.hold.watching()) {   // not a finger that slipped for an instant during a hold
+    say("button %c", b.name);
+    b.woke = !reachable;
+  }
+  advKick = true;
+  work();
+  reach();
+  b.hold.edge(true, since);
+}
+
+static void asked(Button &b, Hold::Asked what) {
+  if (what == Hold::NOTHING) return;
+  work();
+  Held held;
+  if (what == Hold::PRESS) {
+    if (b.name != 'A') return;
+    if (b.woke) say("button A woke the frame; pressed again while Bluetooth is on, it shows the next photo");
+    else {
+      say("button A: the next photo");
+      rotator->step(+1);
+    }
+  } else if (what == Hold::PAIR) {
+    say("button %c held two seconds: pairing is open", b.name);
+    service->openPairing();
+  } else {
+    say("button %c held ten seconds: every phone, photo and setting is gone", b.name);
+    service->reset();
+  }
+}
+
 static void pollButtons() {
   uint32_t now = millis();
   for (Button &b : buttons) {
     bool low = digitalRead(b.pin) == 0;
     if (!low) {
-      if (b.down && b.name == 'D') holdD.edge(false, now);
+      if (b.down && b.holds) b.hold.edge(false, now);
       b.down = false;
       b.since = 0;
     } else if (!b.down) {
       if (!b.since) b.since = now ? now : 1;
       else if (now - b.since >= 30) {
         b.down = true;
-        if (b.name == 'D') {
-          say("button D");
-          advKick = true;
-          reach();
-          holdD.edge(true, b.since);
-        } else pressed(b.name);
+        if (b.holds) heldDown(b, b.since);
+        else pressed(b.name);
       }
     }
-  }
-  const char *asked = holdD.tick(now);
-  if (asked && !strcmp(asked, "pair")) {
-    Held held;
-    service->openPairing();
-  } else if (asked) {
-    say("button D held ten seconds: every phone, photo and setting is gone");
-    Held held;
-    service->reset();
+    if (b.holds) asked(b, b.hold.tick(now));
   }
 }
+
+// The button that woke the frame from its sleep went down before this program started, and the start takes
+// seconds (the display rail alone is emptied for three). So that a hold begun on a sleeping frame still
+// counts in full, the moment that button comes up is caught by an interrupt from the first lines of setup.
+static volatile uint32_t wakeLetGo = 0;   // millis when it came up, 0 while it is down
+static void ARDUINO_ISR_ATTR onWakeLetGo() {
+  if (!wakeLetGo) wakeLetGo = millis() | 1;
+}
+// The chip's own start, from the press to this program's clock at zero. An estimate, not measured.
+static const uint32_t WAKE_LATENCY = 300;
 
 // What the lines to the panel read right now, for the log when the panel does not answer: outputs read
 // back what the pad carries, so a line that cannot move shows.
@@ -1242,6 +1323,8 @@ static void tickPanel() {
     say("panel: %s %s(%s)", drawing.kind == Job::PHOTO ? drawing.id.c_str() : "notice", panelOk ? "drawn " : "FAILED ", panelNote.c_str());
     Held held;
     rotator->drawn(drawing, panelOk);
+    if (panelOk) naps.drawn++;
+    else naps.notDrawn++;
     if (panelOk) drawsFailed = 0;
     else {
       sayLines("after a draw that failed");
@@ -1301,12 +1384,16 @@ static void tickPanel() {
 }
 
 // ---------------------------------------------------------------- sleep
-static const uint32_t AWAKE_FOR = 5 * 60 * 1000;      // after a press or a phone's last word, no phone connected
-static const uint32_t AWAKE_LINKED = 30 * 60 * 1000;  // the same with a phone connected and saying nothing
+// How long the radio stays on. Awake with Bluetooth the board takes roughly a hundred times what it takes
+// asleep, so these minutes are what a press costs: three with no phone connected cost about as much as a
+// day of hourly photo changes (estimates, not measured).
+static const uint32_t AWAKE_FOR = 3 * 60 * 1000;      // after a press or a phone's last word, no phone connected
+static const uint32_t AWAKE_LINKED = 10 * 60 * 1000;  // the same with a phone connected and saying nothing
 static const uint64_t BUTTON_PINS = (1ULL << PIN_SW_A) | (1ULL << PIN_SW_B) | (1ULL << PIN_SW_C) | (1ULL << PIN_SW_D);
 
-// Deep sleep: only the clock and the four button lines stay alive. The display rail goes off, and is
-// emptied first so that the card starts clean at the next wake. seconds < 0: until a button is pressed.
+// Deep sleep: only the clock and the four button lines stay alive. The display rail goes off and is
+// emptied while the chip sleeps: the two I2C lines, whose pull-ups hang on that rail, are held low through
+// the sleep (it took three seconds of staying awake before 0.7.0). seconds < 0: until a button is pressed.
 // The frame starts from the top when it wakes (setup).
 static void nap(int64_t seconds) {
   Held held;
@@ -1323,6 +1410,7 @@ static void nap(int64_t seconds) {
   strlcpy(naps.onPanel, rotator->onPanel().c_str(), sizeof(naps.onPanel));
   naps.sleptAt = time(nullptr);
   naps.awake += millis() / 1000;
+  naps.dozed += dozedMs / 1000;
   if (Serial.isPlugged()) {
     Serial.flush();
     delay(50);
@@ -1335,9 +1423,8 @@ static void nap(int64_t seconds) {
   pinMode(PIN_SCL, OUTPUT);
   digitalWrite(PIN_SDA, LOW);
   digitalWrite(PIN_SCL, LOW);
-  delay(RAIL_EMPTY_MS);
-  pinMode(PIN_SDA, INPUT);
-  pinMode(PIN_SCL, INPUT);
+  gpio_hold_en((gpio_num_t)PIN_SDA);       // low through the sleep: the rail empties through their pull-ups
+  gpio_hold_en((gpio_num_t)PIN_SCL);
   gpio_hold_en((gpio_num_t)PIN_EPD_PWR);   // the display rail stays off; the 5 V enable has its own pull-down
   // a pressed button pulls its line low; on this chip the mode named "all low" wakes on any one of them
   esp_sleep_enable_ext1_wakeup(BUTTON_PINS, ESP_EXT1_WAKEUP_ALL_LOW);
@@ -1389,17 +1476,27 @@ static void tickSleep(bool now = false) {
   nap(seconds);
 }
 
+// While the panel redraws, radio off and nobody on USB: nothing to do but wait for BUSY, asleep. A button
+// ends the doze and is then seen by pollButtons; the ten seconds are only a limit.
+static void tickDoze() {
+  if (!panelWaiting || !mayDoze()) return;
+  for (Button &b : buttons)
+    if (b.hold.watching()) return;
+  doze(10000, 1);
+}
+
 // ---------------------------------------------------------------- start
 static void status() {
   Held held;
   int64_t due = rotator->nextChange();
-  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s (%+.1f %% an hour), processor %u MHz, Bluetooth %s, woken %u times by the clock and %u by a button, asleep %u s, awake %u s, heap %u, PSRAM %u, card commands tried again %u, given up %u",
+  say("status: frame %s \"%s\", %u photos on %s, %llu KB free, showing %s, %s, next change %s, pairing %s, hotspot %s, battery %s (%+.1f %% an hour), processor %u MHz, Bluetooth %s, woken %u times by the clock and %u by a button, asleep %u s, awake %u s of which dozing %u s, redraws %u and %u that failed, heap %u, PSRAM %u, card commands tried again %u, given up %u",
       store->id.c_str(), store->settings.name.c_str(), (unsigned)store->photos.size(), onCard ? "the card" : "the board's flash",
       (unsigned long long)(roomLeft() / 1024), store->showing.empty() ? "nothing" : store->showing.c_str(), store->settings.paused ? "paused" : "running",
       due < 0 ? "none" : String((long)(due - time(nullptr))).c_str(), service->pairingOpen() ? "open" : "closed", wifiState.c_str(),
       batteryPercent < 0 ? "unknown" : String(batteryPercent).c_str(), batteryRate, (unsigned)getCpuFrequencyMhz(),
       !reachable ? "off" : bleServer->getConnectedCount() ? "on, a phone is connected" : advFast ? "on, advertising quickly" : "on, advertising slowly",
-      (unsigned)naps.byClock, (unsigned)naps.byButton, (unsigned)naps.asleep, (unsigned)(naps.awake + millis() / 1000), (unsigned)ESP.getFreeHeap(),
+      (unsigned)naps.byClock, (unsigned)naps.byButton, (unsigned)naps.asleep, (unsigned)(naps.awake + millis() / 1000),
+      (unsigned)(naps.dozed + dozedMs / 1000), (unsigned)naps.drawn, (unsigned)naps.notDrawn, (unsigned)ESP.getFreeHeap(),
       (unsigned)ESP.getFreePsram(), (unsigned)cardRetries, (unsigned)cardGaveUp);
 }
 
@@ -1418,12 +1515,22 @@ void setup() {
   pinMode(PIN_EPD_PWR, OUTPUT);
   digitalWrite(PIN_EPD_PWR, LOW);
   gpio_hold_dis((gpio_num_t)PIN_EPD_PWR);   // held low through a sleep
+  gpio_hold_dis((gpio_num_t)PIN_SDA);       // as were the two I2C lines, to empty the display rail
+  gpio_hold_dis((gpio_num_t)PIN_SCL);
   linesLow();
   for (Button &b : buttons) {
     rtc_gpio_hold_dis((gpio_num_t)b.pin);   // the sleep had them as its wake lines
     rtc_gpio_deinit((gpio_num_t)b.pin);
     pinMode(b.pin, INPUT);   // the board's 100 k pull-ups hold them high
   }
+  Button *wakeButton = nullptr;
+  for (Button &b : buttons)
+    if (b.holds && (wokeBy & (1ULL << b.pin)) && !wakeButton) {
+      wakeButton = &b;
+      wakeHoldWatched = true;
+      attachInterrupt(b.pin, onWakeLetGo, RISING);
+      if (digitalRead(b.pin) != 0 && !wakeLetGo) wakeLetGo = millis() | 1;   // up already
+    }
   pinMode(PIN_SD_DETECT, INPUT_PULLUP);
   pinMode(PIN_XIAO_LED, OUTPUT);
   digitalWrite(PIN_XIAO_LED, HIGH);
@@ -1431,6 +1538,12 @@ void setup() {
   uint32_t t0 = millis();
   // a computer on the USB socket gets up to three seconds to open the port; with none there, no wait
   while (!Serial && millis() - t0 < 3000 && (Serial.isPlugged() || millis() - t0 < 300)) delay(10);
+  if (woke == ESP_SLEEP_WAKEUP_TIMER && !Serial.isPlugged()) {
+    // woken by the clock to change the photo, nobody listening: at the slow pace from the start (the
+    // unpacking of the photo asks for full speed itself)
+    setCpuFrequencyMhz(80);
+    fastNow = false;
+  }
   bool lastDrawDied = drawGuard == GUARD && esp_reset_reason() != ESP_RST_POWERON;
   drawGuard = 0;
   say("inkyFrame %s on the rev E carrier, start: reset reason %d%s", FRAME_VERSION, (int)esp_reset_reason(),
@@ -1468,23 +1581,30 @@ void setup() {
     else naps.byButton++;
   }
   if (woke == ESP_SLEEP_WAKEUP_EXT1) {
-    // the press that woke the frame counts as a press: A and B change the photo, C pauses, D only wakes
-    // (and may be the start of a hold)
+    // the press that woke the frame counts: A and D wake it and nothing more, unless held on (two seconds
+    // for pairing, ten for a reset, counted from the press that woke it); B shows the photo before, C pauses
     bool known = false;
     for (Button &b : buttons) {
       if (!(wokeBy & (1ULL << b.pin))) continue;
       known = true;
       bool still = digitalRead(b.pin) == 0;
-      if (b.name == 'D') {
-        say("button D");
-        reach();
-        if (still) {
-          b.down = true;
-          holdD.edge(true, 0);
-        }
-      } else {
+      if (!b.holds) {
         b.down = still;
         pressed(b.name);
+        continue;
+      }
+      say("button %c", b.name);
+      b.woke = true;
+      reach();
+      if (&b == wakeButton) {
+        detachInterrupt(b.pin);
+        wakeHoldWatched = false;
+        b.hold.edge(true, 0u - WAKE_LATENCY);
+        if (still && !wakeLetGo) b.down = true;   // the hold goes on: pollButtons sees it come up
+        else b.hold.edge(false, wakeLetGo ? wakeLetGo : millis());
+      } else if (still) {
+        b.down = true;
+        b.hold.edge(true, 0u - WAKE_LATENCY);
       }
     }
     if (!known) reach();
@@ -1504,6 +1624,7 @@ void loop() {
   tickAdvertising();
   tickPace();
   tickSleep();
+  tickDoze();
   static bool printShown = store->settings.batteryText;
   if (store->settings.batteryText != printShown) {   // the setting was changed: show it, or take it away, now
     printShown = store->settings.batteryText;
@@ -1529,8 +1650,12 @@ void loop() {
       if (panelBusy || wifiState != "off") say("not sleeping: the panel or the hotspot is busy");
       else nap(30);
     }
+    else if (c == 'd') {                  // doze with a computer attached too (the port goes away meanwhile)
+      dozeAttached = !dozeAttached;
+      say("dozing with a computer attached: %s", dozeAttached ? "yes" : "no");
+    }
     else if (c == 'l') sayLines("asked");
-    else if (c == 'n') {                  // the next photo, as button A but without the radio
+    else if (c == 'n') {                  // the next photo, as button A on a frame that is awake, but without the radio
       say("next photo, asked over the serial line");
       Held held;
       rotator->step(+1);

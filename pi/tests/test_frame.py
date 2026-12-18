@@ -404,9 +404,9 @@ def test_shuffle_shows_every_photo_once_a_round(tmp_path):
     assert sorted(seen) == [str(n) for n in range(1, 10)]
 
 
-def test_button_d_holds():
+def test_a_button_by_how_long_it_is_held():
     def run(edges, until):
-        """What D asks for, with (time, pressed) edges and a look every 100 ms as the button thread does."""
+        """What the button asks for, with (time, pressed) edges and a look every 100 ms as the button thread does."""
         hold, asked, edges = Hold(), [], list(edges)
         for tenth in range(int(until * 10) + 1):
             now = tenth / 10
@@ -415,11 +415,11 @@ def test_button_d_holds():
                 edges.pop(0)
             what = hold.tick(now)
             if what:
-                asked.append(what if what == "pair" else "%s at %.1f" % (what, now))
+                asked.append(what if what in ("press", "pair") else "%s at %.1f" % (what, now))
         assert not hold.watching
         return asked
 
-    assert run([(0, True), (0.5, False)], 3) == []  # a press
+    assert run([(0, True), (0.5, False)], 3) == ["press"]
     assert run([(0, True), (2.5, False)], 5) == ["pair"]  # two seconds and let go
     assert run([(0, True), (9.5, False)], 12) == ["pair"]  # not quite ten
     assert run([(0, True), (12, False)], 14) == ["reset at 10.0"]  # without waiting for the release
@@ -427,7 +427,7 @@ def test_button_d_holds():
     assert run([(0, True), (4, False), (4.1, True), (12, False)], 14) == ["reset at 10.0"]
     assert run([(0, True), (1.5, False), (1.6, True), (2.5, False)], 5) == ["pair"]
     # two short presses are not one long one
-    assert run([(0, True), (1.2, False), (1.7, True), (2.9, False)], 5) == []
+    assert run([(0, True), (1.2, False), (1.7, True), (2.9, False)], 5) == ["press", "press"]
 
 
 def test_reset_leaves_a_new_frame(frame):

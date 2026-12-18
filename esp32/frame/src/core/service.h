@@ -10,7 +10,7 @@
 #include "rotator.h"
 #include "store.h"
 
-#define FRAME_VERSION "0.6.3"
+#define FRAME_VERSION "0.7.0"
 
 class Service {
  public:
@@ -19,7 +19,7 @@ class Service {
 
   void openPairing();
   bool pairingOpen();
-  void reset();   // button D held ten seconds
+  void reset();   // button A (or D) held ten seconds
 
   void onRx(const uint8_t *data, size_t n);
   void onData(const uint8_t *data, size_t n);

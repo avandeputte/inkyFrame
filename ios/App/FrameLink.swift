@@ -8,7 +8,7 @@ struct FrameError: LocalizedError {
     var errorDescription: String? {
         switch code {
         case "unpaired": return "The frame does not know this \(Device.name) any more. Pair it again."
-        case "pairing_closed": return "Hold button D on the frame for two seconds, then try again."
+        case "pairing_closed": return "Hold button A on the frame for two seconds, then try again."
         case "full": return "The frame's storage is full."
         case "bad_photo", "bad_size", "bad_hash": return "The photo did not arrive whole. Try again."
         case "timeout": return "The frame did not answer."
@@ -27,6 +27,17 @@ struct Hello {
     let hardware: String
     let version: String
     let pairing: Bool
+}
+
+extension Hello {
+    /// The button that opens pairing when held: A, or D on frame software from before button A did everything
+    /// (0.7.0 on the ESP32 frame, 0.4.0 on the Raspberry Pi one).
+    var pairingButton: String {
+        let mine = version.split(separator: ".").map { Int($0) ?? 0 }
+        if mine.isEmpty { return "A" }
+        let first = hardware == "esp32" ? [0, 7, 0] : [0, 4, 0]
+        return mine.lexicographicallyPrecedes(first) ? "D" : "A"
+    }
 }
 
 /// One Bluetooth connection to a frame: finding it, the message exchange of docs/PROTOCOL.md, sending a photo.

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Finds frames nearby and pairs with one. The frame only agrees while its pairing window is open (button D).
+/// Finds frames nearby and pairs with one. The frame only agrees while its pairing window is open (button A held two seconds).
 struct PairView: View {
     @EnvironmentObject private var link: FrameLink
     @EnvironmentObject private var library: Library
@@ -10,6 +10,7 @@ struct PairView: View {
 
     @State private var chosen: FrameLink.Found?
     @State private var waitingForButton = false
+    @State private var button = "A"  // D on older frame software, known once the frame has said hello
     @State private var problem: String?
     @State private var work: Task<Void, Never>?
 
@@ -19,7 +20,7 @@ struct PairView: View {
                 if let chosen {
                     Section {
                         if waitingForButton {
-                            Label("Hold button D on the frame for two seconds.", systemImage: "hand.point.up.left")
+                            Label("Hold button \(button) on the frame for two seconds.", systemImage: "hand.point.up.left")
                         }
                         HStack {
                             ProgressView()
@@ -45,7 +46,7 @@ struct PairView: View {
                             }
                         }
                     } footer: {
-                        Text("The frame has to be switched on and within a few metres.")
+                        Text("The frame has to be switched on and within a few metres. A frame on a battery sleeps between photos: press button A on it to wake it.")
                     }
                 }
                 if let problem {
@@ -89,7 +90,8 @@ struct PairView: View {
         work = Task {
             do {
                 var hello = try await link.connect(to: frame.id)
-                // the window opens when button D is held; ask every two seconds for up to three minutes
+                button = hello.pairingButton
+                // the window opens when the button is held; ask every two seconds for up to three minutes
                 var tries = 0
                 while !hello.pairing {
                     waitingForButton = true
@@ -110,7 +112,11 @@ struct PairView: View {
             } catch is CancellationError {
             } catch {
                 link.disconnect()
-                problem = error.localizedDescription
+                if (error as? FrameError)?.code == "pairing_closed" {
+                    problem = "Hold button \(button) on the frame for two seconds, then try again."
+                } else {
+                    problem = error.localizedDescription
+                }
                 chosen = nil
                 waitingForButton = false
             }
