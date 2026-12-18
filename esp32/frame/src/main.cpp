@@ -1508,7 +1508,9 @@ void setup() {
   rtc_gpio_hold_dis((gpio_num_t)PIN_SW_A);   // the sleep had it as its wake line, latched
   rtc_gpio_deinit((gpio_num_t)PIN_SW_A);
   pinMode(PIN_SW_A, INPUT);   // the board's 100 k pull-up holds it high
-  bool wokeByA = (wokeBy & WAKE_PIN) != 0;
+  // Button A's line is the only wake line, so a wake by a line is button A, whatever the chip's own list of
+  // lines says: on 0.7.1 that list came back empty after a press of A (once out of once).
+  bool wokeByA = woke == ESP_SLEEP_WAKEUP_EXT1;
   if (wokeByA) {
     wakeHoldWatched = true;
     attachInterrupt(PIN_SW_A, onWakeLetGo, RISING);
@@ -1560,23 +1562,22 @@ void setup() {
     rotator->assumeOnPanel(naps.onPanel);   // the picture is still there: nothing to draw until a change is due
     int64_t was = (int64_t)time(nullptr) - naps.sleptAt;
     if (was > 0) naps.asleep += (uint32_t)was;
+    say("the clock reads %lld; it read %lld when the sleep began", (long long)time(nullptr), (long long)naps.sleptAt);
     if (woke == ESP_SLEEP_WAKEUP_TIMER) naps.byClock++;
     else naps.byButton++;
   }
   if (woke == ESP_SLEEP_WAKEUP_EXT1) {
     // the press that woke the frame wakes it and nothing more, unless it is held on: two seconds for
     // pairing, ten for a reset, counted from the press that woke it
-    if (wokeByA) say("button A");
-    else say("woken by a wake line that is not button A's (%llx)", (unsigned long long)wokeBy);
+    say("button A (the chip's list of wake lines: %llx; let go %s)", (unsigned long long)wokeBy,
+        wakeLetGo ? String((unsigned long)wakeLetGo).c_str() : "not yet");
     reach();
-    if (wokeByA) {
-      detachInterrupt(PIN_SW_A);
-      wakeHoldWatched = false;
-      button.woke = true;
-      button.hold.edge(true, 0u - WAKE_LATENCY);
-      if (digitalRead(PIN_SW_A) == 0 && !wakeLetGo) button.down = true;   // the hold goes on: pollButton sees it come up
-      else button.hold.edge(false, wakeLetGo ? wakeLetGo : millis());
-    }
+    detachInterrupt(PIN_SW_A);
+    wakeHoldWatched = false;
+    button.woke = true;
+    button.hold.edge(true, 0u - WAKE_LATENCY);
+    if (digitalRead(PIN_SW_A) == 0 && !wakeLetGo) button.down = true;   // the hold goes on: pollButton sees it come up
+    else button.hold.edge(false, wakeLetGo ? wakeLetGo : millis());
   }
   if (lastDrawDied) {
     say("the last redraw ended in a reset: waiting a minute before drawing again");
