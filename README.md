@@ -38,11 +38,10 @@ The frame shows "No photos yet" until the app sends some.
 | A | next photo |
 | A, held 2 seconds | lets one phone pair, for two minutes |
 | A, held 10 seconds | resets the frame: every paired phone, every photo and the settings are gone, and the panel says how to pair |
-| B | previous photo |
-| C | pause or resume |
 
-Button A alone is enough to run a frame. Button D holds as A does. A frame on a battery (the ESP32 one) sleeps between
-photos with its radio off: there a press of A wakes it, and a press while it is awake shows the next photo.
+Button A is the only button a frame uses; the Inky's other three do nothing (the previous photo and pause are in the
+app). A frame on a battery (the ESP32 one) sleeps between photos with its radio off: there a press of A wakes it, and
+a press while it is awake shows the next photo.
 
 Without the app, on the Pi itself:
 

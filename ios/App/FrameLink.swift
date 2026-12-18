@@ -12,7 +12,7 @@ struct FrameError: LocalizedError {
         case "full": return "The frame's storage is full."
         case "bad_photo", "bad_size", "bad_hash": return "The photo did not arrive whole. Try again."
         case "timeout": return "The frame did not answer."
-        case "unreachable": return "The frame was not found. A frame on a battery sleeps between photos: press any button on it, then try again."
+        case "unreachable": return "The frame was not found. A frame on a battery sleeps between photos: press button A on it, then try again."
         case "disconnected": return "The connection to the frame was lost."
         case "bluetooth": return "Bluetooth is off or not allowed for this app."
         case "not_found": return "That photo is no longer on the frame."

@@ -84,14 +84,8 @@ async def _run(args):
     if not args.no_buttons and not args.simulate:
         from . import buttons
 
-        def pressed(name):
-            if name == "A":
-                rotator.step(+1)
-            elif name == "B":
-                rotator.step(-1)
-            elif name == "C":
-                store.set({"paused": not store.settings["paused"]})
-                rotator.poke()
+        def pressed():
+            rotator.step(+1)
 
         def reset():
             log.info("button held ten seconds: every phone, photo and setting is gone")

@@ -1,4 +1,4 @@
-"""The four buttons on the side of the Inky Impression 13.3 (A to D on BCM 5, 6, 25, 24, pressed is low)."""
+"""Button A on the side of the Inky Impression 13.3 (BCM 5, pressed is low). The other three (B, C, D) are not read."""
 
 import logging
 import threading
@@ -7,7 +7,7 @@ from datetime import timedelta
 
 log = logging.getLogger("inkyframe.buttons")
 
-PINS = {"A": 5, "B": 6, "C": 25, "D": 24}
+PIN_A = 5
 PAIR_HOLD, RESET_HOLD = 2.0, 10.0
 LET_GO = 0.3  # a button counts as let go once it has been up this long: a finger that slips for an instant still holds
 
@@ -51,10 +51,9 @@ class Hold:
 
 
 def watch(loop, on_press, on_pair, on_reset):
-    """Call on_press("A" | "B" | "C") for a press, on_pair() and on_reset() for a hold; all on the event loop.
+    """Call on_press() for a press of button A, on_pair() and on_reset() for a hold; all on the event loop.
 
-    Button A alone is enough: a press shows the next photo, held two seconds it opens pairing, held ten seconds it
-    resets the frame. D holds as A does (a press of D does nothing), as it always did.
+    A press shows the next photo, held two seconds it opens pairing, held ten seconds it resets the frame.
     """
     try:
         import gpiod
@@ -62,11 +61,10 @@ def watch(loop, on_press, on_pair, on_reset):
         from gpiod.line import Bias, Direction, Edge
 
         chip = gpiodevice.find_chip_by_platform()
-        offsets = {name: chip.line_offset_from_id(pin) for name, pin in PINS.items()}
-        names = {offset: name for name, offset in offsets.items()}
+        offset = chip.line_offset_from_id(PIN_A)
         settings = gpiod.LineSettings(direction=Direction.INPUT, bias=Bias.PULL_UP, edge_detection=Edge.BOTH,
                                       debounce_period=timedelta(milliseconds=30))
-        request = chip.request_lines(consumer="inkyframe", config={tuple(offsets.values()): settings})
+        request = chip.request_lines(consumer="inkyframe", config={offset: settings})
     except Exception as exc:
         log.warning("buttons are not available: %s", exc)
         return None
@@ -74,26 +72,19 @@ def watch(loop, on_press, on_pair, on_reset):
     def run():
         from gpiod.line import Value
 
-        holds = {"A": Hold(), "D": Hold()}
+        hold = Hold()
         while True:
-            # while A or D is down, look every 100 ms so a long hold acts without waiting for the release
-            watching = any(hold.watching for hold in holds.values())
-            if request.wait_edge_events(timedelta(milliseconds=100) if watching else None):
+            # while the button is down, look every 100 ms so a long hold acts without waiting for the release
+            if request.wait_edge_events(timedelta(milliseconds=100) if hold.watching else None):
                 for event in request.read_edge_events():
-                    name = names[event.line_offset]
-                    pressed = request.get_value(event.line_offset) == Value.INACTIVE
-                    if name in holds:
-                        holds[name].edge(pressed, time.monotonic())
-                    elif pressed:
-                        loop.call_soon_threadsafe(on_press, name)
-            for name, hold in holds.items():
-                asked = hold.tick(time.monotonic())
-                if asked == "press" and name == "A":
-                    loop.call_soon_threadsafe(on_press, name)
-                elif asked == "pair":
-                    loop.call_soon_threadsafe(on_pair)
-                elif asked == "reset":
-                    loop.call_soon_threadsafe(on_reset)
+                    hold.edge(request.get_value(offset) == Value.INACTIVE, time.monotonic())
+            asked = hold.tick(time.monotonic())
+            if asked == "press":
+                loop.call_soon_threadsafe(on_press)
+            elif asked == "pair":
+                loop.call_soon_threadsafe(on_pair)
+            elif asked == "reset":
+                loop.call_soon_threadsafe(on_reset)
 
     thread = threading.Thread(target=run, name="buttons", daemon=True)
     thread.start()

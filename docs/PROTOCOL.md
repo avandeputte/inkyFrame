@@ -137,8 +137,9 @@ The app joins it, sends or fetches, and says `hotspot_off` over Bluetooth. The f
 
 ## Buttons
 
-A next, B previous, C pause or resume. A held two seconds and let go opens pairing; A held ten seconds resets the frame:
-every phone, every photo and the settings are gone (how it hangs and its id are kept). D holds as A does. On a frame
+Only button A is used: a press shows the next photo. Held two seconds and let go it opens pairing; held ten seconds it
+resets the frame: every phone, every photo and the settings are gone (how it hangs and its id are kept). The Inky's
+other three buttons are not read. On a frame
 that sleeps with its radio off (the ESP32 one), a press of A wakes it and does nothing more; pressed while the frame
 is awake it shows the next photo. A hold that starts on a sleeping frame counts from the press that woke it. A frame without photos says on its panel
 what to do next: how to pair while no phone is paired, otherwise to add photos.
