@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "pi"))
 from inkyframe import panel  # noqa: E402
 
 # the lines of pi/inkyframe/rotator.py
-PAIR = ["Ready to pair", "Open the inkyFrame app on your iPhone", "or iPad, tap Add a frame, then hold button A",
+PAIR = ["Ready to pair", "Open the inkyFrame app on your iPhone", "or iPad, tap Add a frame, then hold the button",
         "on this frame for two seconds."]
 PHOTOS = ["No photos yet", "Add photos in the inkyFrame app", "on your iPhone or iPad"]
 

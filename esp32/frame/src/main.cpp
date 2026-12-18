@@ -860,7 +860,7 @@ struct Naps {
   char onPanel[48];             // what the panel shows: it keeps its picture with the power off
 };
 RTC_NOINIT_ATTR Naps naps;
-const uint32_t NAP_MARK = 0x51EE9A03;   // a new number whenever Naps changes its shape
+const uint32_t NAP_MARK = 0x51EE9A04;   // a new number whenever Naps changes its shape
 
 // ---------------------------------------------------------------- pace
 // The processor runs at 80 MHz, the least Bluetooth allows, and at 240 MHz only while there is work: a phone
@@ -1560,8 +1560,10 @@ void setup() {
   if (slept) {
     sayLines("after waking");
     rotator->assumeOnPanel(naps.onPanel);   // the picture is still there: nothing to draw until a change is due
+    // only a difference that can be a sleep: the clock jumps when a phone sets it, and reads anything at all
+    // after a flash until one has (0.7.2 added four thousand million seconds at one such wake)
     int64_t was = (int64_t)time(nullptr) - naps.sleptAt;
-    if (was > 0) naps.asleep += (uint32_t)was;
+    if (was > 0 && was < 40 * 86400) naps.asleep += (uint32_t)was;
     say("the clock reads %lld; it read %lld when the sleep began", (long long)time(nullptr), (long long)naps.sleptAt);
     if (woke == ESP_SLEEP_WAKEUP_TIMER) naps.byClock++;
     else naps.byButton++;
