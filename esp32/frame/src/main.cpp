@@ -524,6 +524,16 @@ static String wifiState = "off";   // the hotspot: off, starting, on or failed
 static bool hotspotWanted = false;
 static uint32_t dozedMs = 0;              // since this start
 static bool dozeAttached = false;
+// What the frame is doing, kept through a reset (not through a loss of power): a start after a crash, a
+// watchdog or a brownout then says what the run before it was in the middle of. Written by both tasks, so it
+// names the latest of the two; good enough to tell a crash in a light sleep from one while the panel draws.
+RTC_NOINIT_ATTR static uint32_t trailMark;
+RTC_NOINIT_ATTR static char trail[96];
+static const uint32_t TRAIL = 0x7A11A001;
+static void doing(const char *what) {
+  strlcpy(trail, what, sizeof(trail));
+  trailMark = TRAIL;
+}
 static bool wakeHoldWatched = false;      // the interrupt of setup is on the button that woke the frame
 static volatile bool panelWaiting = false;   // the panel is redrawing: nothing to do but wait for BUSY
 // held as they are through a doze, whatever the chip does with its pads: above all the display's power
@@ -544,6 +554,10 @@ static bool computerNear() {
 }
 
 static bool mayDoze() {
+#ifdef INKYFRAME_NO_DOZE
+  // a build to tell a fault of the light sleep from any other: PLATFORMIO_BUILD_FLAGS=-DINKYFRAME_NO_DOZE pio run
+  return false;
+#endif
   bool computer = computerNear();
   return !bleServer && wifiState == "off" && !hotspotWanted && !wakeHoldWatched && (dozeAttached || !computer) && digitalRead(PIN_SW_A) != 0;
 }
@@ -561,7 +575,13 @@ static void doze(uint32_t ms, int busyEnds) {
   esp_sleep_enable_gpio_wakeup();
   esp_sleep_enable_timer_wakeup((uint64_t)ms * 1000ULL);
   uint32_t t = millis();
+  char was[48], mark[sizeof(trail)];
+  strlcpy(was, trail, sizeof(was));
+  snprintf(mark, sizeof(mark), "in a light sleep, during: %s", was);
+  doing(mark);
   esp_light_sleep_start();
+  snprintf(mark, sizeof(mark), "just out of a light sleep, during: %s", was);
+  doing(mark);
   dozedMs += millis() - t;
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);   // the long sleep sets its own
   // Waking by a pin makes the chip decide to keep its low-power pin circuits powered in every sleep that
@@ -576,6 +596,7 @@ static void doze(uint32_t ms, int busyEnds) {
     gpio_set_intr_type((gpio_num_t)PIN_BUSY, GPIO_INTR_DISABLE);
   }
   for (int pin : KEPT_LINES) gpio_hold_dis((gpio_num_t)pin);
+  doing(was);
 }
 
 // Waits ms, dozing when that is allowed. Button A pressed meanwhile is seen afterwards, by the loop.
@@ -707,9 +728,11 @@ static bool drawPanel(const uint8_t *frame, String &note) {
   CMD(0xB0, SEL0, 0x01);
   CMD(0xB1, SEL0, 0x02);
 
+  doing("panel: sending the picture");
   sendHalf(SEL0, frame);
   sendHalf(SEL1, frame + photo::FRAME_BYTES / 2);
 
+  doing("panel: switching its power on");
   command(0x04, BOTH);   // power on
   vTaskDelay(pdMS_TO_TICKS(5));
   bool ok = true;
@@ -718,6 +741,7 @@ static bool drawPanel(const uint8_t *frame, String &note) {
     note += "BUSY stayed low after power-on; ";
   }
   CMD(0x12, BOTH, 0x00);   // refresh: BUSY drops while the panel redraws and comes back when it is done
+  doing("panel: redrawing");
   uint32_t t = millis();
   long fell = -1, done = -1;
   while (millis() - t < 5000) {
@@ -741,6 +765,7 @@ static bool drawPanel(const uint8_t *frame, String &note) {
       vTaskDelay(pdMS_TO_TICKS(10));
     }
     panelWaiting = false;
+    doing("running");
     if (done < 0) {
       ok = false;
       note += "BUSY still low 70 s after the refresh command; ";
@@ -945,6 +970,7 @@ static void gattsEvents(esp_gatts_cb_event_t event, esp_gatt_if_t, esp_ble_gatts
 }
 
 static void startBluetooth() {
+  doing("starting Bluetooth");
   // the frame's own name, such as "inkyFrame 336E", and not the name it was given in the app: it tells frames
   // apart in a list of those in range, fits the scan response whatever the frame is called, and never changes
   std::string name = store->ownName();
@@ -970,6 +996,7 @@ static void startBluetooth() {
   adv->setAdvertisementData(advData);
   adv->setScanResponseData(scanData);
   advertise(true);
+  doing("running, Bluetooth on");
 }
 
 static void reach() {
@@ -1379,6 +1406,7 @@ static const uint64_t WAKE_PIN = 1ULL << PIN_SW_A;
 // The frame starts from the top when it wakes (setup).
 static void nap(int64_t seconds) {
   Held held;
+  doing("going to sleep");
   if (seconds < 0) say("sleeping until button A is pressed");
   else say("sleeping for %ld s, until the next change; button A wakes it sooner", (long)seconds);
   if (bleServer) {
@@ -1491,6 +1519,13 @@ void setup() {
     woke = ESP_SLEEP_WAKEUP_UNDEFINED;
   }
   bool slept = woke == ESP_SLEEP_WAKEUP_TIMER || woke == ESP_SLEEP_WAKEUP_EXT1;
+  // what the run before this one was doing, when it ended in anything but a sleep or a loss of power
+  char before[sizeof(trail)] = "";
+  if (trailMark == TRAIL && !slept && esp_reset_reason() != ESP_RST_POWERON) {
+    trail[sizeof(trail) - 1] = 0;
+    strlcpy(before, trail, sizeof(before));
+  }
+  doing("starting");
   digitalWrite(PIN_5V_EN, LOW);
   pinMode(PIN_5V_EN, OUTPUT);
   digitalWrite(PIN_5V_EN, LOW);
@@ -1528,6 +1563,10 @@ void setup() {
   drawGuard = 0;
   say("inkyFrame %s on the rev E carrier, start: reset reason %d%s", FRAME_VERSION, (int)esp_reset_reason(),
       woke == ESP_SLEEP_WAKEUP_TIMER ? ", woken by the clock" : woke == ESP_SLEEP_WAKEUP_EXT1 ? ", woken by button A" : "");
+#ifdef INKYFRAME_NO_DOZE
+  say("a test build: it never goes into a light sleep");
+#endif
+  if (before[0]) say("the run before this one ended while: %s", before);
 
   lock = xSemaphoreCreateRecursiveMutex();
   static StaticMessageBuffer_t inboxState;
@@ -1536,14 +1575,19 @@ void setup() {
   panelFrame = (uint8_t *)ps_malloc(photo::FRAME_BYTES);
   if (!panelFrame) say("NO PSRAM: this firmware needs the XIAO ESP32-S3 Plus");
 
+  doing("start: emptying the display rail");
   say("display rail: %s", powerDisplay(slept) ? "up" : "DID NOT COME UP");
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, -1);
   driveLines(LINE_DRIVE);
+  doing("start: the card");
   startCard();
   driveLines(LINE_DRIVE);   // again: starting the card sets its select pin up afresh
+  doing("start: the board's flash file system");
   if (!LittleFS.begin(true)) say("the board's flash file system would not start");
   say("card: %s", cardNote.c_str());
+  doing("start: the battery gauge");
   readBattery();   // logs what it finds
+  doing("start: reading what is stored");
 
   store = new Store(board, "/littlefs", onCard ? "/sd/inkyframe" : "/littlefs/photos");
   store->begin();
@@ -1551,6 +1595,7 @@ void setup() {
   service = new Service(*store, *rotator, board, "esp32");
   service->begin();
 
+  doing("running");
   xTaskCreatePinnedToCore(panelLoop, "panel", 6144, nullptr, 2, &panelTask, 1);
   if (slept) {
     sayLines("after waking");
