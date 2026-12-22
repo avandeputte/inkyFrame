@@ -529,10 +529,28 @@ static bool dozeAttached = false;
 // names the latest of the two; good enough to tell a crash in a light sleep from one while the panel draws.
 RTC_NOINIT_ATTR static uint32_t trailMark;
 RTC_NOINIT_ATTR static char trail[96];
-static const uint32_t TRAIL = 0x7A11A001;
+RTC_NOINIT_ATTR static uint32_t trailUpMs;      // how long the run had lasted, noted by the loop
+RTC_NOINIT_ATTR static uint8_t trailRadio;      // 1: Bluetooth was on; 2: the hotspot too
+RTC_NOINIT_ATTR static uint32_t endsUnasked;    // restarts since the power came on that were neither a sleep nor asked for
+RTC_NOINIT_ATTR static char lastEnd[176];       // the last of them, in words: kept so that it can be read any time later
+static const uint32_t TRAIL = 0x7A11A002;
 static void doing(const char *what) {
   strlcpy(trail, what, sizeof(trail));
   trailMark = TRAIL;
+}
+
+static const char *resetWords(int reason) {
+  switch (reason) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_SW: return "a restart by the firmware";
+    case ESP_RST_PANIC: return "a crash";
+    case ESP_RST_INT_WDT: return "the interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "the task watchdog";
+    case ESP_RST_WDT: return "another watchdog";
+    case ESP_RST_DEEPSLEEP: return "a wake from sleep";
+    case ESP_RST_BROWNOUT: return "the supply voltage dipped";
+    default: return "another cause";
+  }
 }
 static bool wakeHoldWatched = false;      // the interrupt of setup is on the button that woke the frame
 static volatile bool panelWaiting = false;   // the panel is redrawing: nothing to do but wait for BUSY
@@ -1508,6 +1526,9 @@ static void status() {
       (unsigned)naps.byClock, (unsigned)naps.byButton, (unsigned)naps.asleep, (unsigned)(naps.awake + millis() / 1000),
       (unsigned)(naps.dozed + dozedMs / 1000), (unsigned)naps.drawn, (unsigned)naps.notDrawn, (unsigned)ESP.getFreeHeap(),
       (unsigned)ESP.getFreePsram(), (unsigned)cardRetries, (unsigned)cardGaveUp);
+  // a line of its own: the status line fills what say can print
+  say("restarts since the power came on that were neither a sleep nor asked for: %u%s%s", (unsigned)endsUnasked,
+      endsUnasked ? "; the last: " : "", endsUnasked ? lastEnd : "");
 }
 
 void setup() {
@@ -1521,10 +1542,22 @@ void setup() {
   bool slept = woke == ESP_SLEEP_WAKEUP_TIMER || woke == ESP_SLEEP_WAKEUP_EXT1;
   // what the run before this one was doing, when it ended in anything but a sleep or a loss of power
   char before[sizeof(trail)] = "";
-  if (trailMark == TRAIL && !slept && esp_reset_reason() != ESP_RST_POWERON) {
+  if (trailMark != TRAIL || esp_reset_reason() == ESP_RST_POWERON) {   // the power came on: nothing is known
+    endsUnasked = 0;
+    lastEnd[0] = 0;
+  } else if (!slept) {
     trail[sizeof(trail) - 1] = 0;
     strlcpy(before, trail, sizeof(before));
+    if (strcmp(before, "restarting, as asked") != 0) {
+      endsUnasked++;
+      snprintf(lastEnd, sizeof(lastEnd), "reset reason %d (%s) after %lu s, %s, while: %s", (int)esp_reset_reason(),
+               resetWords((int)esp_reset_reason()), (unsigned long)(trailUpMs / 1000),
+               trailRadio == 2 ? "Bluetooth and hotspot on" : trailRadio == 1 ? "Bluetooth on" : "radio off", before);
+    }
   }
+  lastEnd[sizeof(lastEnd) - 1] = 0;
+  trailUpMs = 0;
+  trailRadio = 0;
   doing("starting");
   digitalWrite(PIN_5V_EN, LOW);
   pinMode(PIN_5V_EN, OUTPUT);
@@ -1567,6 +1600,7 @@ void setup() {
   say("a test build: it never goes into a light sleep");
 #endif
   if (before[0]) say("the run before this one ended while: %s", before);
+  if (endsUnasked) say("restarts that were neither a sleep nor asked for, since the power came on: %u; the last: %s", (unsigned)endsUnasked, lastEnd);
 
   lock = xSemaphoreCreateRecursiveMutex();
   static StaticMessageBuffer_t inboxState;
@@ -1630,6 +1664,8 @@ void setup() {
 
 void loop() {
   static uint32_t lastBattery = 0, lastStatus = 0;
+  trailUpMs = millis();
+  trailRadio = wifiState != "off" ? 2 : reachable ? 1 : 0;
   pollButton();
   computerNear();
   tickHotspot();
@@ -1695,6 +1731,7 @@ void loop() {
       service->openPairing();
     } else if (c == 'r') {
       say("restarting");
+      doing("restarting, as asked");
       Serial.flush();
       delay(100);
       ESP.restart();
