@@ -10,7 +10,7 @@ struct Job {
   enum Kind { NONE, PHOTO, NOTICE } kind = NONE;
   std::string id;          // PHOTO
   bool paired = false;     // NOTICE: "add photos" when a phone is paired, else "ready to pair"
-  bool portrait = false;   // NOTICE: drawn upright
+  bool portrait = false;   // NOTICE: drawn upright ("ready to pair" always is)
   std::string key;         // what the panel shows once it is drawn
 };
 

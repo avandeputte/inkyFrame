@@ -480,12 +480,30 @@ def test_shuffle_shows_every_photo_once_a_round(frame):
     assert all(a != b for a, b in zip(seen, seen[1:]))
 
 
-def test_notice_screens_inflate_to_the_pi_ones(frame):
-    for lines, hang in ((["No photos yet", "Add photos in the inkyFrame app", "on your iPhone or iPad"], "portrait"),):
-        raw = panels.notice(lines, hang)
-        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
-        stream = packer.compress(raw) + packer.flush()
-        assert frame.cmd("I " + stream.hex()) == ["I " + hashlib.sha256(raw).hexdigest()]
+def test_notice_screens_are_the_pi_ones(frame):
+    lines = ["No photos yet", "Add photos in the inkyFrame app", "on your iPhone or iPad"]
+    raw = panels.notice(lines, "portrait")
+    packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+    stream = packer.compress(raw) + packer.flush()
+    assert frame.cmd("I " + stream.hex()) == ["I " + hashlib.sha256(raw).hexdigest()]
+    for upright, hang in ((1, "portrait"), (0, "landscape")):
+        assert frame.cmd("U %d" % upright) == ["U " + hashlib.sha256(panels.notice(lines, hang)).hexdigest()]
+
+
+def test_the_pairing_screen_is_upright_and_names_the_frame(frame):
+    # dot for dot what the Pi version draws, whatever the four characters at the end of the name are
+    own = frame.state()["id"][-4:].upper()
+    assert frame.cmd("Q") == ["Q " + hashlib.sha256(panels.pairing(own)).hexdigest()]
+    for tag in ("0123", "4567", "89AB", "CDEF", "D0CB", "1111", "FE1C"):
+        assert frame.cmd("Q " + tag) == ["Q " + hashlib.sha256(panels.pairing(tag)).hexdigest()], tag
+    # the name really is on it, upright, under the title
+    upright = photo.inks_from_frame(panels.pairing(own))[::-1].T
+    bare = photo.inks_from_frame(panels._finish(panels.pairing_image(None)[0], True))[::-1].T
+    rows = numpy.flatnonzero((upright != bare).any(axis=1))
+    assert upright.shape == (1600, 1200) and 600 < rows.min() and rows.max() < 740
+    # a new frame lies as far as its settings go, and still asks to be paired upright; drawn once
+    assert frame.state()["settings"]["hang"] == "landscape"
+    assert frame.draw() == "NOTICE pair portrait" and frame.draw() == "NONE"
 
 
 def test_battery_level_in_small_print_sits_in_the_same_corner(frame):

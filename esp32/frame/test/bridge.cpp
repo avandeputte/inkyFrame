@@ -22,6 +22,7 @@
 
 #include "../src/core/buttons.h"
 #include "../src/core/crypto.h"
+#include "../src/core/notice.h"
 #include "../src/core/overlay.h"
 #include "../src/core/photo.h"
 #include "../src/core/rotator.h"
@@ -188,6 +189,15 @@ int main(int argc, char **argv) {
       free(raw);
     } else if (c == 'Y') {
       rotator->redraw();
+    } else if (c == 'Q' || c == 'U') {
+      // the SHA-256 of a notice screen: Q the pairing screen of the frame with this tag (none: this frame's own),
+      // U "no photos yet", upright with 1 and lying with 0
+      uint8_t *raw = (uint8_t *)malloc(photo::FRAME_BYTES);
+      bool ok = c == 'Q' ? notice::pair(raw, arg.empty() ? store->tag() : arg) : notice::photos(raw, arg == "1");
+      uint8_t digest[32];
+      crypto::sha256(raw, photo::FRAME_BYTES, digest);
+      printf("%c %s\n", c, ok ? crypto::hex(digest, 32).c_str() : "bad");
+      free(raw);
     } else if (c == 'I') {
       // inflate a raw deflate stream (hex) and print the SHA-256 of the result, or "bad"
       std::string bytes = unhexAll(arg);

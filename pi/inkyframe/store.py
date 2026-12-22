@@ -73,11 +73,15 @@ class Store:
     # settings
 
     @property
+    def tag(self):
+        """The last four characters of the frame's id, in capitals: what tells this frame from the next one."""
+        return self.state["id"][-4:].upper()
+
+    @property
     def own_name(self):
-        """What this frame is called until somebody gives it a name, and always over Bluetooth: inkyFrame and the
-        last four characters of its id in capitals, such as "inkyFrame 336E", so that frames side by side can be
-        told apart."""
-        return "inkyFrame " + self.state["id"][-4:].upper()
+        """What this frame is called until somebody gives it a name, and always over Bluetooth and on its pairing
+        screen: inkyFrame and its tag, such as "inkyFrame 336E", so that frames side by side can be told apart."""
+        return "inkyFrame " + self.tag
 
     @property
     def settings(self):

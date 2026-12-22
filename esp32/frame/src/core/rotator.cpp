@@ -74,8 +74,9 @@ Job Rotator::decide() {
     // no photos: the panel says what to do next, which depends on whether a phone is paired
     job.kind = Job::NOTICE;
     job.paired = !store_.phones.empty();
-    job.portrait = store_.settings.hang == "portrait";
-    job.key = std::string("\x01notice ") + (job.paired ? "photos " : "pair ") + store_.settings.hang;
+    // "ready to pair" is always upright and carries the frame's own name (notice.h)
+    job.portrait = !job.paired || store_.settings.hang == "portrait";
+    job.key = std::string("\x01notice ") + (job.paired ? "photos " + store_.settings.hang : "pair " + store_.ownName());
     if (job.key == onPanel_) job.kind = Job::NONE;
   } else if (target != onPanel_) {
     job.kind = Job::PHOTO;

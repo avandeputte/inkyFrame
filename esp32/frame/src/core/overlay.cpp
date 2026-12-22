@@ -67,4 +67,11 @@ void batteryText(uint8_t *frame, bool portrait, int percent, bool beside) {
         if (GLYPHS[glyphs[g]][row] & (0x10 >> col)) box(frame, portrait, px + pad + g * (5 * dot + gap) + col * dot, py + pad + row * dot, dot, dot, BLACK);
 }
 
+void bitmap(uint8_t *frame, bool portrait, int x, int y, int wide, int high, const uint8_t *rows, int stride) {
+  const int BLACK = 0;
+  for (int row = 0; row < high; row++)
+    for (int col = 0; col < wide; col++)
+      if (rows[row * stride + col / 8] & (0x80 >> (col % 8))) put(frame, portrait, x + col, y + row, BLACK);
+}
+
 }  // namespace overlay

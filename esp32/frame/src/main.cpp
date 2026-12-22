@@ -38,6 +38,7 @@
 
 #include "core/buttons.h"
 #include "core/crypto.h"
+#include "core/notice.h"
 #include "core/overlay.h"
 #include "core/photo.h"
 #include "core/rotator.h"
@@ -49,7 +50,6 @@
 #include "esp_system.h"
 #include "ff.h"
 #include "freertos/message_buffer.h"
-#include "notices.h"
 extern "C" {
 #include "diskio.h"
 #include "diskio_impl.h"
@@ -1330,16 +1330,7 @@ static void tickPanel() {
   bool ready = false;
   uint32_t began = millis();
   if (job.kind == Job::NOTICE) {
-    const uint8_t *z;
-    size_t n;
-    if (job.paired) {
-      z = job.portrait ? NOTICE_PHOTOS_PORTRAIT : NOTICE_PHOTOS_LANDSCAPE;
-      n = job.portrait ? sizeof(NOTICE_PHOTOS_PORTRAIT) : sizeof(NOTICE_PHOTOS_LANDSCAPE);
-    } else {
-      z = job.portrait ? NOTICE_PAIR_PORTRAIT : NOTICE_PAIR_LANDSCAPE;
-      n = job.portrait ? sizeof(NOTICE_PAIR_PORTRAIT) : sizeof(NOTICE_PAIR_LANDSCAPE);
-    }
-    ready = photo::inflateFrame(z, n, panelFrame, false);
+    ready = job.paired ? notice::photos(panelFrame, job.portrait) : notice::pair(panelFrame, store->tag());
   } else {
     size_t n = 0;
     uint32_t t = millis();
@@ -1361,7 +1352,8 @@ static void tickPanel() {
     retryAt = millis() + 60000;
     return;
   }
-  bool portrait = store->settings.hang == "portrait";
+  // the marks go where the bottom right corner of what is drawn is: a notice may be upright on a frame that lies
+  bool portrait = job.kind == Job::NOTICE ? job.portrait : store->settings.hang == "portrait";
   if (batteryLow) overlay::lowBattery(panelFrame, portrait);
   if (store->settings.batteryText) overlay::batteryText(panelFrame, portrait, batteryPercent, batteryLow);
   work();   // the picture goes to the panel at full speed

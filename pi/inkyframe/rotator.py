@@ -79,16 +79,15 @@ class Rotator:
 
         if target is None:
             # no photos: the panel says what to do next, which depends on whether a phone is paired
-            hang = self.store.settings["hang"]
             if self.store.state["phones"]:
+                hang = self.store.settings["hang"]
                 lines = ["No photos yet", "Add photos in the inkyFrame app", "on your iPhone or iPad"]
+                notice = ("notice", lines[0], hang)
             else:
-                # no line wider than the short side of the panel (1200 dots)
-                lines = ["Ready to pair", "Open the inkyFrame app on your iPhone", "or iPad, tap Add a frame, then hold the button",
-                         "on this frame for two seconds."]
-            notice = ("notice", lines[0], hang)
+                # always upright, and with the frame's own name on it (panel.PAIRING)
+                notice = ("notice", panels.PAIRING[0], self.store.own_name)
             if self._on_panel != notice:
-                await self._draw(panels.notice(lines, hang))
+                await self._draw(panels.notice(lines, hang) if self.store.state["phones"] else panels.pairing(self.store.tag))
                 self._on_panel = notice
                 self.store.state["showing"] = None
                 self.store.save()

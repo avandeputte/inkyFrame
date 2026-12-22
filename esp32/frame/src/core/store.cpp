@@ -100,10 +100,15 @@ void Store::parse(const std::string &text) {
   for (JsonVariant q : doc["queue"].as<JsonArray>()) queue.push_back(q.as<std::string>());
 }
 
+std::string Store::tag() const {
+  std::string end = id.size() > 4 ? id.substr(id.size() - 4) : id;
+  for (char &c : end) c = (char)toupper((unsigned char)c);
+  return end;
+}
+
 std::string Store::ownName() const {
-  std::string tag = id.size() > 4 ? id.substr(id.size() - 4) : id;
-  for (char &c : tag) c = (char)toupper((unsigned char)c);
-  return tag.empty() ? "inkyFrame" : "inkyFrame " + tag;
+  std::string end = tag();
+  return end.empty() ? "inkyFrame" : "inkyFrame " + end;
 }
 
 void Store::begin() {

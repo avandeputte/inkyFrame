@@ -477,6 +477,7 @@ def test_reset_leaves_a_new_frame(frame):
 def test_an_empty_frame_says_what_to_do(tmp_path, monkeypatch):
     said = []
     monkeypatch.setattr(panels, "notice", lambda lines, hang: said.append((lines[0], hang)) or bytes(8))
+    monkeypatch.setattr(panels, "pairing", lambda tag: said.append(("Ready to pair", tag)) or bytes(8))
 
     async def go():
         store = Store(str(tmp_path))
@@ -491,7 +492,7 @@ def test_an_empty_frame_says_what_to_do(tmp_path, monkeypatch):
                     return
 
         await settle()
-        assert said == [("Ready to pair", "landscape")]
+        assert said == [("Ready to pair", store.tag)]   # upright whatever the settings say, with the frame's name
         rotator.poke()  # nothing changed: the panel is not drawn again
         await settle()
         assert len(said) == 1
@@ -507,10 +508,26 @@ def test_an_empty_frame_says_what_to_do(tmp_path, monkeypatch):
         store.reset()
         rotator.poke()
         await settle()
-        assert said[-1] == ("Ready to pair", "portrait") and len(said) == 3 and store.state["showing"] is None
+        assert said[-1] == ("Ready to pair", store.tag) and len(said) == 3 and store.state["showing"] is None
         task.cancel()
 
     asyncio.run(go())
+
+
+def test_the_pairing_screen_is_upright_and_names_the_frame():
+    raw = panels.pairing("336E")
+    assert len(raw) == photo.FRAME_BYTES and raw != panels.pairing("336F")
+    upright = photo.inks_from_frame(raw)[::-1].T   # undoes the quarter turn onto the panel
+    assert upright.shape == (1600, 1200) and set(numpy.unique(upright).tolist()) == {0, 1}
+    image, (x, y, before, high, widths) = panels.pairing_image("336E")
+    assert image.size == (1200, 1600) and len(widths) == 4
+    name = upright[y:y + high]
+    # the name stands in the middle of its line, with nothing beside it, and no line is cut off at the sides
+    assert (name[:, :x] == 1).all() and (name[:, x + before + sum(widths):] == 1).all() and (name == 0).any()
+    assert abs(x - (1200 - x - before - sum(widths))) <= 1
+    assert (upright[:, :20] == 1).all() and (upright[:, -20:] == 1).all()
+    # a frame without a name to show (it cannot happen, an id always ends in four of these) still draws
+    assert len(panels.pairing("")) == photo.FRAME_BYTES
 
 
 def test_notice_is_a_valid_frame():

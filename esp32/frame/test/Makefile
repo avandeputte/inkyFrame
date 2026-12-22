@@ -5,11 +5,11 @@
 #   git clone -b 3.0.2 https://github.com/richgel999/miniz
 DEPS ?= /tmp/deps
 OUT ?= /tmp/inkyframe-bridge
-CORE = ../src/core/overlay.cpp ../src/core/service.cpp ../src/core/store.cpp ../src/core/rotator.cpp ../src/core/photo.cpp ../src/core/crypto.cpp
+CORE = ../src/core/notice.cpp ../src/core/overlay.cpp ../src/core/service.cpp ../src/core/store.cpp ../src/core/rotator.cpp ../src/core/photo.cpp ../src/core/crypto.cpp
 FLAGS = -std=c++17 -O1 -g -Wall -Wno-unused-result -Wno-maybe-uninitialized -fsanitize=address,undefined \
 	-I$(DEPS)/mbedtls/include -I$(DEPS)/ArduinoJson/src -I$(DEPS)/miniz -I$(OUT)-inc
 
-$(OUT): bridge.cpp $(CORE) ../src/core/*.h
+$(OUT): bridge.cpp $(CORE) ../src/core/*.h ../src/notices.h
 	mkdir -p $(OUT)-inc && echo '#define MINIZ_EXPORT' > $(OUT)-inc/miniz_export.h
 	cc -c -O1 -I$(DEPS)/miniz -I$(OUT)-inc $(DEPS)/miniz/miniz_tinfl.c -o $(OUT)-tinfl.o
 	c++ $(FLAGS) bridge.cpp $(CORE) $(OUT)-tinfl.o $(DEPS)/mbedtls/build/library/libmbedcrypto.a -o $(OUT)
