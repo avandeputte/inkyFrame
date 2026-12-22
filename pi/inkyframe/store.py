@@ -34,6 +34,8 @@ class Store:
             self.state = {}
         self.state.setdefault("id", secrets.token_hex(6))
         self.state.setdefault("settings", {})
+        if self.state["settings"].get("name") == DEFAULTS["name"]:
+            del self.state["settings"]["name"]  # from before frames had names of their own
         self.state.setdefault("phones", [])
         self.state.setdefault("photos", [])  # [{id, t, s}] in show order
         self.state.setdefault("showing", None)
@@ -71,8 +73,15 @@ class Store:
     # settings
 
     @property
+    def own_name(self):
+        """What this frame is called until somebody gives it a name, and always over Bluetooth: inkyFrame and the
+        last four characters of its id in capitals, such as "inkyFrame 336E", so that frames side by side can be
+        told apart."""
+        return "inkyFrame " + self.state["id"][-4:].upper()
+
+    @property
     def settings(self):
-        return {**DEFAULTS, **self.state["settings"]}
+        return {**DEFAULTS, "name": self.own_name, **self.state["settings"]}
 
     def set(self, changes):
         """Take the settings in `changes` that are valid; raise ValueError on one that is not."""

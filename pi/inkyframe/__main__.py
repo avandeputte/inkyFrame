@@ -75,7 +75,7 @@ async def _run(args):
     if not args.no_bluetooth:
         from .ble import Radio
 
-        radio = Radio(loop)
+        radio = Radio(loop, store.own_name)
     service = Service(store, rotator, radio.send if radio else lambda fragment: None, hotspot, _set_clock)
     hotspot.service = service
     if radio:

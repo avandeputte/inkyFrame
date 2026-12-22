@@ -10,14 +10,15 @@ SERVICE = "8f2c29d1-af8b-4b48-baca-0ac479dfc34a"
 RX = "8f2c0001-af8b-4b48-baca-0ac479dfc34a"
 TX = "8f2c0002-af8b-4b48-baca-0ac479dfc34a"
 DATA = "8f2c0003-af8b-4b48-baca-0ac479dfc34a"
-NAME = "inkyFrame"
 
 
 class Radio:
-    def __init__(self, loop):
+    def __init__(self, loop, name):
+        """name: what the frame advertises as, its own name (Store.own_name), not the one it was given in the app."""
         self.loop = loop
+        self.name = name
         self.service = None  # set by main
-        self.server = BlessServer(name=NAME, loop=loop)
+        self.server = BlessServer(name=name, loop=loop)
         self.server.write_request_func = self._written
         self.server.read_request_func = lambda characteristic, **_: characteristic.value
 
@@ -29,7 +30,7 @@ class Radio:
         await self.server.add_new_characteristic(
             SERVICE, DATA, GATTCharacteristicProperties.write_without_response, None, write)
         await self.server.start()
-        log.info("advertising as %s", NAME)
+        log.info("advertising as %s", self.name)
 
     def send(self, fragment):
         """One fragment to the phone, as a notification on TX."""

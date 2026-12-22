@@ -945,7 +945,10 @@ static void gattsEvents(esp_gatts_cb_event_t event, esp_gatt_if_t, esp_ble_gatts
 }
 
 static void startBluetooth() {
-  BLEDevice::init("inkyFrame");
+  // the frame's own name, such as "inkyFrame 336E", and not the name it was given in the app: it tells frames
+  // apart in a list of those in range, fits the scan response whatever the frame is called, and never changes
+  std::string name = store->ownName();
+  BLEDevice::init(name);
   BLEDevice::setMTU(517);
   BLEDevice::setCustomGattsHandler(gattsEvents);
   bleServer = BLEDevice::createServer();
@@ -963,7 +966,7 @@ static void startBluetooth() {
   BLEAdvertisementData advData, scanData;
   advData.setFlags(0x06);
   advData.setCompleteServices(BLEUUID(SERVICE_UUID));
-  scanData.setName("inkyFrame");
+  scanData.setName(name);
   adv->setAdvertisementData(advData);
   adv->setScanResponseData(scanData);
   advertise(true);
@@ -975,7 +978,7 @@ static void reach() {
   reachable = true;
   if (!bleServer) startBluetooth();
   else advertise(true);
-  say("Bluetooth: on, advertising as inkyFrame");
+  say("Bluetooth: on, advertising as %s", store->ownName().c_str());
 }
 
 // With a computer on the USB socket the frame does not sleep: the radio alone goes off again.

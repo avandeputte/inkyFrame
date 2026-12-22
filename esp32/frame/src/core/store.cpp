@@ -1,5 +1,6 @@
 #include "store.h"
 
+#include <ctype.h>
 #include <errno.h>
 
 #include <dirent.h>
@@ -99,6 +100,12 @@ void Store::parse(const std::string &text) {
   for (JsonVariant q : doc["queue"].as<JsonArray>()) queue.push_back(q.as<std::string>());
 }
 
+std::string Store::ownName() const {
+  std::string tag = id.size() > 4 ? id.substr(id.size() - 4) : id;
+  for (char &c : tag) c = (char)toupper((unsigned char)c);
+  return tag.empty() ? "inkyFrame" : "inkyFrame " + tag;
+}
+
 void Store::begin() {
   mkdir(photosDir_.c_str(), 0755);
   std::string text;
@@ -108,6 +115,8 @@ void Store::begin() {
     env_.random(raw, sizeof(raw));
     id = crypto::hex(raw, sizeof(raw));
   }
+  // a new frame, and one from before frames had names of their own
+  if (settings.name == "inkyFrame") settings.name = ownName();
   // a line without a file, a file without a line, and pieces left by a power cut
   std::set<std::string> onDisk;
   std::vector<std::string> parts;
@@ -411,6 +420,7 @@ void Store::reset() {
   showing.clear();
   changed = 0;
   settings = Settings();
+  settings.name = ownName();
   settings.hang = hang;
   save();
   std::vector<std::string> names;

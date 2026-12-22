@@ -171,8 +171,29 @@ def paired(frame, mtu=64):
 
 def test_hello_says_esp32(frame):
     reply = Phone(frame).hello()
-    assert reply["proto"] == 1 and reply["hw"] == "esp32" and reply["name"] == "inkyFrame"
+    assert reply["proto"] == 1 and reply["hw"] == "esp32"
     assert len(reply["id"]) == 12 and len(reply["s"]) == 16 and reply["pairing"] is False
+    # a new frame is called inkyFrame and the end of its id, so that two side by side can be told apart
+    assert reply["name"] == "inkyFrame " + reply["id"][-4:].upper()
+    assert frame.state()["settings"]["name"] == reply["name"]
+
+
+def test_a_frame_has_a_name_of_its_own(tmp_path):
+    # a frame from before frames had names of their own takes its own name at the next start
+    with open(os.path.join(str(tmp_path), "state.json"), "w") as handle:
+        json.dump({"id": "1f0f6a16336e", "settings": {"name": "inkyFrame", "interval": 30}}, handle)
+    frame = Frame(str(tmp_path))
+    frame.send = lambda fragment: None
+    try:
+        assert Phone(frame).hello()["name"] == "inkyFrame 336E"
+        assert frame.state()["settings"] == {**frame.state()["settings"], "name": "inkyFrame 336E", "interval": 30}
+        # one that was given a name keeps it
+        phone = paired(frame)
+        assert phone.ask("set", name="Hall")["ok"]
+        frame.cmd("X")
+        assert Phone(frame).hello()["name"] == "Hall" and frame.state()["id"] == "1f0f6a16336e"
+    finally:
+        frame.close()
 
 
 def test_pairing_needs_the_button(frame):
@@ -366,7 +387,8 @@ def test_reset_keeps_how_it_hangs(frame):
     frame.cmd("W")
     state = frame.state()
     assert state["phones"] == [] and state["photos"] == []
-    assert state["settings"]["hang"] == "portrait" and state["settings"]["name"] == "inkyFrame"
+    assert state["settings"]["hang"] == "portrait"
+    assert state["settings"]["name"] == "inkyFrame " + state["id"][-4:].upper()   # its own name again, not Hall
     assert os.listdir(os.path.join(frame.root, "photos")) == []
 
 

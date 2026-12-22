@@ -35,7 +35,9 @@ A photo's id is the first 8 bytes of the SHA-256 of the whole file, as 16 lowerc
 
 ## Bluetooth LE
 
-Service `8f2c29d1-af8b-4b48-baca-0ac479dfc34a`, advertised with the local name `inkyFrame`.
+Service `8f2c29d1-af8b-4b48-baca-0ac479dfc34a`, advertised with the frame's own name as the local name: `inkyFrame` and
+the last four characters of the frame id in capitals, such as `inkyFrame 336E`, so that frames side by side can be
+told apart. It stays that whatever name the frame is given in the app.
 
 | characteristic | uuid | properties | use |
 |---|---|---|---|
@@ -98,7 +100,7 @@ frame id as UTF-8, info `inkyFrame pair 1`, 32 bytes. A frame keeps up to 8 phon
 | `hotspot_off` | | `{}` |
 | `unpair` | | `{}`, and this phone's key is forgotten |
 
-Settings: `name` (text), `interval` (minutes between photos, 5 to 10080), `order` (`sequence` or `shuffle`),
+Settings: `name` (text; the frame's own name, as advertised, until it is given another), `interval` (minutes between photos, 5 to 10080), `order` (`sequence` or `shuffle`),
 `quiet` (`null`, or `{"from": 1320, "to": 420}` in minutes after midnight: no changes in between), `hang`
 (how the frame hangs, which only the app acts on: `landscape`, or `portrait` with the panel's own top edge on the
 right), `paused`. A frame that runs on a battery also has `battery_text` (true or false: the battery level in

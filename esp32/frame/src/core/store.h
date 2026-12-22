@@ -9,7 +9,7 @@
 #include "env.h"
 
 struct Settings {
-  std::string name = "inkyFrame";
+  std::string name = "inkyFrame";  // Store::begin puts the frame's own name here, see Store::ownName
   int interval = 60;               // minutes
   std::string order = "sequence";  // or "shuffle"
   bool quiet = false;
@@ -40,6 +40,9 @@ class Store {
   bool save();
 
   std::string id;
+  // What this frame is called until somebody gives it a name, and always over Bluetooth: inkyFrame and the last
+  // four characters of its id in capitals, such as "inkyFrame 336E", so that frames side by side can be told apart.
+  std::string ownName() const;
   Settings settings;
   std::vector<PhoneEntry> phones;
   std::vector<PhotoEntry> photos;  // in show order

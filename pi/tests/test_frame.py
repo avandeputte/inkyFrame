@@ -430,6 +430,22 @@ def test_a_button_by_how_long_it_is_held():
     assert run([(0, True), (1.2, False), (1.7, True), (2.9, False)], 5) == ["press", "press"]
 
 
+def test_a_frame_has_a_name_of_its_own(tmp_path):
+    # a new frame is called inkyFrame and the end of its id, so that two side by side can be told apart
+    store = Store(str(tmp_path))
+    ident = store.state["id"]
+    assert store.own_name == "inkyFrame " + ident[-4:].upper() and store.settings["name"] == store.own_name
+    assert Phone(Service(store, FakeRotator(), lambda fragment: None)).hello()["name"] == store.own_name
+    # a frame from before frames had names of their own takes its own name at the next start
+    store.state["settings"] = {"name": "inkyFrame", "interval": 30}
+    store.save()
+    again = Store(str(tmp_path))
+    assert again.settings["name"] == again.own_name == store.own_name and again.settings["interval"] == 30
+    # one that was given a name keeps it, and still advertises under its own
+    again.set({"name": "Hall"})
+    assert Store(str(tmp_path)).settings["name"] == "Hall" and Store(str(tmp_path)).own_name == store.own_name
+
+
 def test_reset_leaves_a_new_frame(frame):
     phone = Phone(frame)
     phone.hello()
@@ -445,8 +461,8 @@ def test_reset_leaves_a_new_frame(frame):
     frame.reset()
     assert store.state["phones"] == [] and store.ids() == [] and os.listdir(store.photos_dir) == []
     assert store.state["id"] == ident and store.state["showing"] is None
-    assert store.settings == {**store.settings, "hang": "portrait", "name": "inkyFrame", "interval": 60,
-                              "order": "sequence"}
+    assert store.settings == {**store.settings, "hang": "portrait", "name": "inkyFrame " + ident[-4:].upper(),
+                              "interval": 60, "order": "sequence"}
     assert not frame.pairing_open() and frame.rotator.calls == ["poke"]
     assert phone.ask("status")["ok"] is False  # the phone it knew is a stranger now
     again = Store(store.root)  # and it stays that way after a restart
