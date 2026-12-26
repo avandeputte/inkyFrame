@@ -1,6 +1,6 @@
 // inkyFrame on the Inky carrier boards: rev E (a Seeed XIAO ESP32-S3 Plus under an Inky Impression 13.3) and
 // rev F (an ESP32-S3-WROOM-1U on the board itself, driving the bare 13.3" Spectra 6 panel on its 60-way cable).
-// One program for both: it tells them apart at every start (whichBoard, further down).
+// One program for both: it tells them apart when it starts (whichBoard, further down).
 //
 // The same frame as the Raspberry Pi version (pi/inkyframe) and the same protocol (docs/PROTOCOL.md), so the
 // iPhone app works with either. The frame's logic is in src/core and is tested on a computer (test/). This
@@ -115,7 +115,14 @@ static void say(const char *fmt, ...) {
 // only with its second mark too: pad 48, the charger's enable line, which rev F holds low through 10k. Low
 // without that mark is a board this program does not know, and it then drives none of the lines that
 // differ between the boards (see notKnown).
-static int idLows = -1, id2Lows = -1;   // how many of the nine readings were low, for the log
+//
+// The answer is kept through a sleep: a frame that wakes from its own sleep is on the board it fell asleep
+// on, so the pads are only asked after a power-up, a reset or a flash. (On rev F the second question puts
+// about 0.6 V on the charger's enable line for a few milliseconds, which is between that chip's two
+// thresholds, and by TI's data sheet a toggle of that line starts the charge's ten-hour limit over. A frame
+// that wakes several times a day must not be able to do that by accident.)
+RTC_DATA_ATTR static uint8_t carrierKept = 0;   // 'E' or 'F' once the pads have said so
+static int idLows = -1, id2Lows = -1;   // how many of the nine readings were low, for the log; -1: not asked
 static int lowsOf(int pin) {
   pinMode(pin, INPUT_PULLUP);
   delay(2);
@@ -127,11 +134,7 @@ static int lowsOf(int pin) {
   pinMode(pin, INPUT);
   return lows;
 }
-static Carrier whichBoard() {
-  idLows = lowsOf(PIN_BOARD_ID);
-  if (idLows < 5) return REV_E;
-  id2Lows = lowsOf(PIN_BOARD_ID2);
-  if (id2Lows < 5) return NOT_KNOWN;
+static void revFPins() {
   PIN_SD_DETECT = 21;
   PIN_CS0 = 17;   // the panel's first driver chip (CSB_M on its cable)
   PIN_CS1 = 18;   // its second (CSB_S)
@@ -147,6 +150,22 @@ static Carrier whichBoard() {
   PIN_CHG_STAT = 39;
   PIN_CHG_CE = 48;
   PIN_QT_FAULT = 47;
+}
+static Carrier whichBoard() {
+  if (esp_reset_reason() == ESP_RST_DEEPSLEEP && (carrierKept == 'E' || carrierKept == 'F')) {
+    if (carrierKept == 'F') revFPins();
+    return carrierKept == 'F' ? REV_F : REV_E;
+  }
+  carrierKept = 0;
+  idLows = lowsOf(PIN_BOARD_ID);
+  if (idLows < 5) {
+    carrierKept = 'E';
+    return REV_E;
+  }
+  id2Lows = lowsOf(PIN_BOARD_ID2);
+  if (id2Lows < 5) return NOT_KNOWN;
+  revFPins();
+  carrierKept = 'F';
   return REV_F;
 }
 static const char *carrierName() { return carrier == REV_F ? "rev F" : carrier == REV_E ? "rev E" : "unknown"; }
@@ -1842,8 +1861,9 @@ void setup() {
   drawGuard = 0;
   say("inkyFrame %s on the %s carrier, start: reset reason %d%s", FRAME_VERSION, carrierName(), (int)esp_reset_reason(),
       woke == ESP_SLEEP_WAKEUP_TIMER ? ", woken by the clock" : woke == ESP_SLEEP_WAKEUP_EXT1 ? ", woken by button A" : "");
-  say("board: %s (its mark, pad 40, read low %d times of 9%s)", carrierName(), idLows,
-      carrier == REV_F ? (String("; pad 48 ") + id2Lows + " of 9").c_str() : "");
+  if (idLows < 0) say("board: %s, as before the sleep (its marks are only read after a power-up, a reset or a flash)", carrierName());
+  else say("board: %s (its mark, pad 40, read low %d times of 9%s)", carrierName(), idLows,
+           carrier == REV_F ? (String("; pad 48 ") + id2Lows + " of 9").c_str() : "");
 #ifdef INKYFRAME_NO_DOZE
   say("a test build: it never goes into a light sleep");
 #endif
